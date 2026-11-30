@@ -24,6 +24,7 @@ from dotenv import load_dotenv
 
 load_dotenv()  # en local : lit DATABASE_URL dans .env (sur Render, variable d'environnement du service)
 import storage  # après load_dotenv : storage lit DATABASE_URL à l'import
+import qualifier
 
 # Evite un crash (UnicodeEncodeError) sur la console Windows (cp1252) quand on
 # print() des emojis dans les logs du webhook.
@@ -278,8 +279,40 @@ def _targets_reached(pos, status):
     best = (pos or {}).get("best_r") or 0.0
     return sum(1 for t in targets if (_parse_num(t.get("r")) or 0) <= best + 1e-9)
 
-def _new_position(symbol, status, data, now, recovered=False):
+QUALIFICATION_FIELDS = (
+    "confluence_score",
+    "confluence_tier",
+    "confluence_verdict",
+    "confluence_reasons",
+    "confluence_disclaimer",
+    "is_heuristic",
+    "news_warning",
+    "jarvis_verdict",
+    "jarvis_score",
+    "jarvis_summary",
+    "jarvis_tags",
+    "jarvis_updated_at",
+)
+
+def _extract_qualification(src, fallback=None):
+    fb = fallback or {}
     return {
+        "confluence_score": src.get("confluence_score", fb.get("confluence_score")),
+        "confluence_tier": src.get("confluence_tier", fb.get("confluence_tier")),
+        "confluence_verdict": src.get("confluence_verdict", fb.get("confluence_verdict")),
+        "confluence_reasons": src.get("confluence_reasons") if isinstance(src.get("confluence_reasons"), list) else (fb.get("confluence_reasons") if isinstance(fb.get("confluence_reasons"), list) else []),
+        "confluence_disclaimer": src.get("confluence_disclaimer", fb.get("confluence_disclaimer")),
+        "is_heuristic": src.get("is_heuristic", fb.get("is_heuristic", True)),
+        "news_warning": src.get("news_warning", fb.get("news_warning")),
+        "jarvis_verdict": src.get("jarvis_verdict", fb.get("jarvis_verdict")),
+        "jarvis_score": src.get("jarvis_score", fb.get("jarvis_score")),
+        "jarvis_summary": src.get("jarvis_summary", fb.get("jarvis_summary")),
+        "jarvis_tags": src.get("jarvis_tags") if isinstance(src.get("jarvis_tags"), list) else (fb.get("jarvis_tags") if isinstance(fb.get("jarvis_tags"), list) else []),
+        "jarvis_updated_at": src.get("jarvis_updated_at", fb.get("jarvis_updated_at")),
+    }
+
+def _new_position(symbol, status, data, now, recovered=False):
+    pos = {
         "symbol": symbol,
         "direction": data.get("direction"),
         "status": status,
@@ -307,6 +340,8 @@ def _new_position(symbol, status, data, now, recovered=False):
         "auto_reason": data.get("auto_reason"),
         "targets": _clean_targets(data),
     }
+    pos.update(_extract_qualification(data))
+    return pos
 
 def _append_journal(row):
     journal_log.append(row)
@@ -403,6 +438,7 @@ def _record_journal_event(symbol, status, direction, data):
                     "auto_filtered": candidate_entry.get("auto_filtered", data.get("auto_filtered", False)),
                     "auto_reason": candidate_entry.get("auto_reason", data.get("auto_reason")),
                     "targets": candidate_entry.get("targets") or [],
+                    **_extract_qualification(candidate_entry, data),
                 }
             else:
                 # 3. Si aucune entrée dans journal_log, reconstruire à partir des champs du webhook
@@ -435,6 +471,7 @@ def _record_journal_event(symbol, status, direction, data):
                         "auto_filtered": data.get("auto_filtered", False),
                         "auto_reason": data.get("auto_reason"),
                         "targets": _clean_targets(data),
+                        **_extract_qualification(data),
                     }
         else:
             _save_positions_to_disk(symbol)
@@ -477,13 +514,14 @@ def _record_journal_event(symbol, status, direction, data):
             "auto_filtered": data.get("auto_filtered", False),
             "auto_reason": data.get("auto_reason"),
             "targets": open_positions[symbol]["targets"],
+            **_extract_qualification(open_positions[symbol]),
         }
         _append_journal(row)
         added.append(row)
     return added
 
 def _exit_row(symbol, status, pos, data, now):
-    return {
+    row = {
         "kind": "exit",
         "time": now,
         "symbol": symbol,
@@ -514,6 +552,8 @@ def _exit_row(symbol, status, pos, data, now):
         "targets": pos.get("targets") if pos else [],
         "targets_reached": _targets_reached(pos, status) if pos else None,
     }
+    row.update(_extract_qualification(pos or {}, data))
+    return row
 
 # --- Module d'Auto-Correction & Auto-Tuner ---
 def _compute_autotune_rules():
@@ -1003,9 +1043,14 @@ manager = ConnectionManager()
 market_state = {}
 
 def _seed_market_state():
+    base_keys = (
+        "symbol", "direction", "quality", "grade", "rr",
+        "entry_price", "sl_price", "tp_price", "tf", "trade_id",
+        "auto_filtered", "auto_reason", *QUALIFICATION_FIELDS,
+    )
     for sym, pos in open_positions.items():
         if sym not in market_state:
-            market_state[sym] = {**{k: pos.get(k) for k in ("symbol", "direction", "quality", "grade", "rr", "entry_price", "sl_price", "tp_price")},
+            market_state[sym] = {**{k: pos.get(k) for k in base_keys},
                                  "status": "PRICE_UPDATE", "current_price": pos.get("last_price")}
 
 def _positions_message():
@@ -1197,6 +1242,27 @@ _admin_failures: dict = {}   # adresse IP -> {"count": n, "locked_until": ts}
 def _reset_secret():
     return os.environ.get("RESET_SECRET", "").strip()
 
+def _jarvis_secret():
+    """Secret dédié exclusivement à Jarvis (POST /api/qualify).
+    Aucun repli sur RESET_SECRET : les deux rôles (reset admin vs qualification IA) sont strictement séparés."""
+    return os.environ.get("JARVIS_SECRET", "").strip()
+
+def _jarvis_authorized(request: Request) -> bool:
+    """Vérifie le token Jarvis (Bearer / X-Api-Key) en temps constant.
+    Fermé par défaut (fail-closed) : si JARVIS_SECRET est vide ou absent, la route refuse tout accès."""
+    secret = _jarvis_secret()
+    if not secret:
+        return False
+    auth_header = request.headers.get("authorization", "").strip()
+    token = ""
+    if auth_header.lower().startswith("bearer "):
+        token = auth_header[7:].strip()
+    if not token:
+        token = request.headers.get("x-api-key", "").strip()
+    if not token:
+        return False
+    return hmac.compare_digest(token.encode("utf-8"), secret.encode("utf-8"))
+
 def _sign(payload, secret):
     return hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
 
@@ -1294,6 +1360,83 @@ async def reset_card(data: ResetRequest, request: Request):
     print(f"🔄 [{sym}] Carte remise en STANDBY.")
     return _persistence_response(sym, persisted)
 
+@app.post("/api/qualify")
+async def qualify_opportunity(request: Request):
+    if not _jarvis_secret():
+        return JSONResponse(status_code=503, content={"error": "jarvis_secret_not_configured"})
+    if not _jarvis_authorized(request):
+        return JSONResponse(status_code=401, content={"error": "auth_required"})
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse(status_code=400, content={"error": "JSON invalide"})
+
+    cleaned, err = qualifier.sanitize_jarvis_payload(payload)
+    if err or not cleaned:
+        return JSONResponse(status_code=400, content={"error": err or "Payload invalide"})
+
+    _sync_storage()
+    symbol = _symbole_canonique(cleaned["symbol"])
+    cleaned["symbol"] = symbol
+    _reprendre_position_sous_alias(payload.get("symbol", "").upper(), symbol)
+
+    pos = open_positions.get(symbol)
+    m_state = market_state.get(symbol)
+    if pos is None and m_state is None:
+        return JSONResponse(status_code=404, content={"error": f"Aucune opportunité connue pour {symbol}"})
+
+    req_trade_id = cleaned.get("trade_id")
+    active_trade_id = (pos or {}).get("trade_id") or (m_state or {}).get("trade_id")
+    if req_trade_id and active_trade_id and req_trade_id != active_trade_id:
+        return JSONResponse(
+            status_code=409,
+            content={"error": "trade_id ne correspond pas à la position active", "active_trade_id": active_trade_id},
+        )
+
+    jarvis_fields = {
+        k: cleaned[k]
+        for k in ("jarvis_verdict", "jarvis_score", "jarvis_summary", "jarvis_tags", "jarvis_updated_at")
+        if cleaned.get(k) is not None and (k != "jarvis_tags" or cleaned[k])
+    }
+    if "jarvis_updated_at" not in jarvis_fields:
+        jarvis_fields["jarvis_updated_at"] = cleaned["jarvis_updated_at"]
+
+    failures_before = storage.STATUS["write_failures"]
+    if pos is not None:
+        pos.update(jarvis_fields)
+        _save_positions_to_disk(symbol)
+    if m_state is not None:
+        m_state.update(jarvis_fields)
+
+    # Met aussi à jour la dernière ligne d'entrée correspondante en mémoire du journal
+    for r in reversed(journal_log):
+        if r.get("symbol") == symbol and r.get("kind") == "entry":
+            if not req_trade_id or not r.get("trade_id") or r.get("trade_id") == req_trade_id:
+                r.update(jarvis_fields)
+                break
+
+    persisted = storage.STATUS["write_failures"] == failures_before
+    if not persisted:
+        _note_unsaved()
+
+    ref_obj = pos or m_state or {}
+    qual_msg = {
+        "type": "qualification",
+        "symbol": symbol,
+        "trade_id": active_trade_id or req_trade_id,
+        **_extract_qualification(ref_obj),
+    }
+    print(f"🤖 [{symbol}] Qualification Jarvis reçue : {qual_msg.get('jarvis_verdict')} (score={qual_msg.get('jarvis_score')})")
+    await manager.broadcast(json.dumps(qual_msg))
+    await manager.broadcast(_positions_message())
+    await manager.broadcast(_storage_message())
+    return {
+        "status": "success",
+        "symbol": symbol,
+        "persisted": persisted,
+        "qualification": qual_msg,
+    }
+
 @app.post("/webhook")
 async def receive_webhook(request: Request):
     try:
@@ -1329,7 +1472,7 @@ async def receive_webhook(request: Request):
             await manager.broadcast(json.dumps(event))
         return {"status": "ok", "event": event["event"], "duplicate": doublon}
 
-    # Moteur d'Auto-Correction si nouveau trade d'entrée
+    # Moteur d'Auto-Correction & Scoring de Confluence ICT si nouveau trade d'entrée
     if direction in ("BUY", "SELL"):
         tuning = _compute_autotune_rules()
         current_sess = _session_label_now()
@@ -1342,6 +1485,25 @@ async def receive_webhook(request: Request):
         else:
             data["auto_filtered"] = False
             data["auto_reason"] = None
+
+        qual_info = qualifier.compute_confluence_score(
+            symbol=symbol,
+            direction=direction,
+            status=status,
+            data=data,
+            session_label=current_sess,
+            market_events=market_events,
+            calendar_events=_calendar_cache.get("data"),
+            autotune_rules=tuning.get("rules"),
+        )
+        data.update(qual_info)
+        print(f"🎯 [{symbol}] Confluence : {qual_info['confluence_score']}/100 ({qual_info['confluence_verdict']})")
+    elif status == "PRICE_UPDATE" and symbol in open_positions:
+        # Conserve la qualification et le statut auto-tuner de la position ouverte dans market_state
+        pos_ref = open_positions[symbol]
+        for k in ("auto_filtered", "auto_reason", *QUALIFICATION_FIELDS):
+            if k not in data and k in pos_ref:
+                data[k] = pos_ref.get(k)
 
     print(f"⚡ [{symbol}] {status} | Dir: {direction} | Entree: {data.get('entry_price')} | SL: {data.get('sl_price')} | TP: {data.get('tp_price')}")
 
