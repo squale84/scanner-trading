@@ -965,6 +965,44 @@
         background: rgba(169, 123, 255, 0.18) !important; color: #d8b4fe !important;
         border: 1px solid rgba(169, 123, 255, 0.4) !important; font-weight: 700;
     }
+
+    /* --- STYLES QUALIFICATION & CONFLUENCE (SCORE 0-100 + JARVIS) --- */
+    .tag-chip.qual-top {
+        background: rgba(0, 224, 138, 0.18); color: var(--accent-green);
+        border: 1px solid rgba(0, 224, 138, 0.55); font-weight: 800;
+    }
+    .tag-chip.qual-watch {
+        background: rgba(255, 199, 60, 0.15); color: var(--accent-gold);
+        border: 1px solid rgba(255, 199, 60, 0.45); font-weight: 800;
+    }
+    .tag-chip.qual-low {
+        background: rgba(255, 69, 105, 0.14); color: var(--accent-red);
+        border: 1px solid rgba(255, 69, 105, 0.45); font-weight: 700;
+    }
+    .card-jarvis-box {
+        margin: 4px 0 8px; padding: 7px 10px; border-radius: 7px;
+        background: rgba(47, 107, 255, 0.10); border: 1px solid rgba(47, 107, 255, 0.32);
+        color: #dbeafe; font-size: 11px; line-height: 1.38;
+    }
+    .card-jarvis-box.verdict-top {
+        background: rgba(0, 224, 138, 0.09); border-color: rgba(0, 224, 138, 0.38); color: #d1fae5;
+    }
+    .card-jarvis-box.verdict-low {
+        background: rgba(255, 69, 105, 0.09); border-color: rgba(255, 69, 105, 0.38); color: #ffe4e6;
+    }
+    .jarvis-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        font-family: var(--font-mono); font-size: 10px; font-weight: 700; margin-bottom: 3px;
+        text-transform: uppercase; letter-spacing: 0.4px;
+    }
+    .jarvis-tags {
+        display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px;
+    }
+    .jarvis-tag {
+        font-family: var(--font-mono); font-size: 9px; padding: 1px 6px; border-radius: 4px;
+        background: rgba(255, 255, 255, 0.07); color: var(--text-main);
+    }
+    .card[data-collapsed="1"] .card-jarvis-box { display: none !important; }
     .autotune-card {
         background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 8px;
         padding: 10px 14px; display: flex; justify-content: space-between; align-items: center; gap: 12px;
@@ -1335,11 +1373,13 @@
             <span class="filter-label">Filtrer</span>
             <button class="filter-btn active" id="filter-all-btn" onclick="applyFilter('ALL', this)">TOUS (18)</button>
             <button class="filter-btn" onclick="applyFilter('ACTIVE', this)">EN COURS</button>
+            <button class="filter-btn" onclick="applyFilter('PRIORITY', this)" title="Affiche uniquement les opportunités actives qualifiées PRIORITAIRE (score >= 75 ou verdict Jarvis PRIORITAIRE)">⭐ PRIORITAIRES</button>
             <button class="filter-btn" onclick="applyFilter('TRAD', this)">TRADITIONNEL</button>
             <button class="filter-btn" onclick="applyFilter('CRYPTO', this)">CRYPTO</button>
             <button class="filter-btn" id="compact-all-toggle" onclick="toggleToutesCartesCompactes()" title="Réduit ou agrandit toutes les cartes qui portent un trade (en cours ou avec son résultat) : nom, sens, barre de progression avec TP1-TP4. Le chevron ▾ de chaque carte règle une carte seule.">📏 POSITIONS RÉDUITES : NON</button>
         </div>
         <div class="right-controls">
+            <button class="filter-btn active" id="sort-priority-btn" onclick="toggleSortByPriority()" title="Trie automatiquement les grilles en plaçant les opportunités actives prioritaires et au meilleur score en tête">⇅ Tri : Score &amp; Priorité</button>
             <div class="risk-input-group">
                 <label for="risk-val">Risque max / trade</label>
                 <input type="number" id="risk-val" class="risk-input" value="50" step="10" oninput="onRiskChange()" title="Mémorisé sur le serveur : retrouvé sur tous tes navigateurs et appareils.">
@@ -1905,6 +1945,7 @@
             <div class="card-news-alert" id="news-alert-${sym}" style="display:none;"></div>
             <div class="card-autotune-alert" id="autotune-alert-${sym}" style="display:none;"></div>
             <div class="tags-row" id="tags-${sym}"></div>
+            <div class="card-jarvis-box" id="jarvis-box-${sym}" style="display:none;"></div>
             <div class="metrics">
                 <div class="data-row row-niveau"><span>Entrée Setup</span><span class="val-mono" id="entry-${sym}">--</span></div>
                 <div class="data-row row-niveau"><span>Stop Loss (SL)</span><span class="val-mono val-sl" id="sl-${sym}">--</span></div>
@@ -3311,7 +3352,203 @@
     // Chrome charge la liste des voix en différé : on la demande tôt pour avoir la voix française au 1er signal.
     if ('speechSynthesis' in window) window.speechSynthesis.getVoices();
 
-    /* ===================== FILTERS ===================== */
+    /* ===================== FILTERS & SORTING ===================== */
+    let sortByPriority = true;
+    try {
+        sortByPriority = localStorage.getItem('ictRadarSortPriority') !== 'false';
+    } catch (e) {}
+
+    function escHtml(v) {
+        return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function effectiveQualification(sym) {
+        const pos = serverPositions[sym] || testPositions[sym] || null;
+        const sig = lastSignalData[sym] || marketCache[sym] || null;
+        const src = pos || sig || {};
+        const jScore = typeof src.jarvis_score === 'number' && isFinite(src.jarvis_score) ? src.jarvis_score : null;
+        const cScore = typeof src.confluence_score === 'number' && isFinite(src.confluence_score) ? src.confluence_score : null;
+        const score = jScore !== null ? jScore : cScore;
+        const rawVerdict = (src.jarvis_verdict || src.confluence_verdict || '').toUpperCase();
+        let verdict = rawVerdict;
+        if (!verdict && score !== null) {
+            verdict = score >= 75 ? 'PRIORITAIRE' : (score >= 50 ? 'SURVEILLANCE' : 'ÉVITER');
+        }
+        return {
+            score,
+            confluenceScore: cScore,
+            jarvisScore: jScore,
+            verdict: verdict || null,
+            jarvisVerdict: src.jarvis_verdict || null,
+            jarvisSummary: src.jarvis_summary || null,
+            jarvisTags: Array.isArray(src.jarvis_tags) ? src.jarvis_tags : [],
+            reasons: Array.isArray(src.confluence_reasons) ? src.confluence_reasons : [],
+            autoFiltered: !!(src.auto_filtered),
+        };
+    }
+
+    function isPrioritySymbol(sym) {
+        if (!activePositions.has(sym)) return false;
+        const q = effectiveQualification(sym);
+        if (q.autoFiltered) return false;
+        if (q.verdict === 'PRIORITAIRE') return true;
+        if (q.score !== null && q.score >= 75) return true;
+        return false;
+    }
+
+    function qualificationBadgeHtml(data) {
+        if (!data) return '';
+        const jScore = typeof data.jarvis_score === 'number' && isFinite(data.jarvis_score) ? Math.max(0, Math.min(100, Math.round(data.jarvis_score))) : null;
+        const cScore = typeof data.confluence_score === 'number' && isFinite(data.confluence_score) ? Math.max(0, Math.min(100, Math.round(data.confluence_score))) : null;
+        const score = jScore !== null ? jScore : cScore;
+        const verdict = String(data.jarvis_verdict || data.confluence_verdict || '').toUpperCase();
+        if (score === null && !verdict) return '';
+        let cls = 'qual-watch';
+        let ico = '🎯';
+        if (verdict === 'PRIORITAIRE' || (!verdict && score >= 75)) { cls = 'qual-top'; ico = '⭐'; }
+        else if (verdict === 'ÉVITER' || verdict === 'EVITER' || (!verdict && score < 50)) { cls = 'qual-low'; ico = '⚠️'; }
+        const reasonsList = Array.isArray(data.confluence_reasons) && data.confluence_reasons.length
+            ? data.confluence_reasons.join(' • ')
+            : 'Score de confluence ICT';
+        const disclaimer = data.confluence_disclaimer || 'heuristique, non backtestée';
+        const fullTooltip = `${reasonsList} (${disclaimer})`;
+        const scoreTxt = score !== null ? `${score}/100` : '';
+        const verdictTxt = verdict || (score >= 75 ? 'PRIORITAIRE' : (score >= 50 ? 'SURVEILLANCE' : 'ÉVITER'));
+        const lbl = [scoreTxt, verdictTxt].filter(Boolean).join(' · ') + ' (heuristique, non backtestée)';
+        return `<span class="tag-chip ${cls}" title="${escHtml(fullTooltip)}">${ico} ${escHtml(lbl)}</span>`;
+    }
+
+    // Rendu 100 % DOM pur (createElement + textContent) : aucun innerHTML sur les données Jarvis (protection anti-XSS stricte).
+    function renderJarvisBox(sym, data) {
+        const box = document.getElementById('jarvis-box-' + sym);
+        if (!box) return;
+        const src = data || lastSignalData[sym] || serverPositions[sym] || marketCache[sym] || {};
+        const hasJarvis = !!(src.jarvis_summary || src.jarvis_verdict || (typeof src.jarvis_score === 'number') || (Array.isArray(src.jarvis_tags) && src.jarvis_tags.length));
+        box.textContent = '';
+        if (!hasJarvis) {
+            box.style.display = 'none';
+            return;
+        }
+        const v = String(src.jarvis_verdict || '').toUpperCase();
+        let vCls = '';
+        if (v === 'PRIORITAIRE') vCls = ' verdict-top';
+        else if (v === 'ÉVITER' || v === 'EVITER') vCls = ' verdict-low';
+        box.className = 'card-jarvis-box' + vCls;
+
+        const head = document.createElement('div');
+        head.className = 'jarvis-head';
+        const leftSpan = document.createElement('span');
+        leftSpan.textContent = '🤖 JARVIS (heuristique, non backtestée)';
+        const rightSpan = document.createElement('span');
+        const scorePart = (typeof src.jarvis_score === 'number' && isFinite(src.jarvis_score))
+            ? ` · ${Math.max(0, Math.min(100, Math.round(src.jarvis_score)))}/100`
+            : '';
+        rightSpan.textContent = v ? `${v}${scorePart}` : (scorePart ? scorePart.slice(3) : 'ANALYSE IA');
+        head.append(leftSpan, rightSpan);
+        box.appendChild(head);
+
+        if (src.jarvis_summary) {
+            const sumDiv = document.createElement('div');
+            sumDiv.textContent = String(src.jarvis_summary);
+            box.appendChild(sumDiv);
+        }
+
+        if (Array.isArray(src.jarvis_tags) && src.jarvis_tags.length) {
+            const tagsDiv = document.createElement('div');
+            tagsDiv.className = 'jarvis-tags';
+            src.jarvis_tags.forEach(t => {
+                const chip = document.createElement('span');
+                chip.className = 'jarvis-tag';
+                chip.textContent = String(t);
+                tagsDiv.appendChild(chip);
+            });
+            box.appendChild(tagsDiv);
+        }
+        box.style.display = 'block';
+    }
+
+    function applyQualificationMessage(msg) {
+        if (!msg || typeof msg.symbol !== 'string' || !msg.symbol) return;
+        const sym = msg.symbol;
+        const card = document.getElementById('card-' + sym);
+        const fields = [
+            'confluence_score', 'confluence_tier', 'confluence_verdict', 'confluence_reasons',
+            'confluence_disclaimer', 'is_heuristic',
+            'news_warning', 'jarvis_verdict', 'jarvis_score', 'jarvis_summary', 'jarvis_tags', 'jarvis_updated_at'
+        ];
+        [lastSignalData[sym], marketCache[sym], serverPositions[sym]].forEach(target => {
+            if (target) {
+                fields.forEach(k => { if (msg[k] !== undefined) target[k] = msg[k]; });
+            }
+        });
+        if (!card) return; // Actif non affiché dans les grilles : état mis à jour sans erreur DOM
+        const ref = lastSignalData[sym] || serverPositions[sym] || marketCache[sym];
+        if (ref) {
+            const tags = document.getElementById('tags-' + sym);
+            if (tags && activePositions.has(sym)) {
+                let html = directionChip(ref.direction, ref.tf);
+                html += qualificationBadgeHtml(ref);
+                if (ref.quality && ref.quality !== "--") html += `<span class="tag-chip ${qualityClass(ref.quality)}">GRADE ${ref.quality}</span>`;
+                if (ref.grade && ref.grade !== "--") html += `<span class="tag-chip stars">${escHtml(ref.grade)}</span>`;
+                if (ref.rr && ref.rr !== "0.0") html += `<span class="tag-chip">R:R ${escHtml(ref.rr)}:1</span>`;
+                if (ref.auto_filtered) html += `<span class="tag-chip tag-autofiltered" title="${escHtml(ref.auto_reason || '')}">🛡️ AUTO-FILTRÉ</span>`;
+                tags.innerHTML = html;
+            }
+            renderJarvisBox(sym, ref);
+        }
+        refreshCardFilter();
+    }
+
+    const INITIAL_ASSET_ORDER = {};
+    [...ASSETS.TRAD, ...ASSETS.CRYPTO].forEach((a, idx) => { INITIAL_ASSET_ORDER[a.sym] = idx; });
+
+    function cardSortRank(sym) {
+        const isAct = activePositions.has(sym);
+        const q = effectiveQualification(sym);
+        if (isAct) {
+            let tierRank = 1; // SURVEILLANCE par défaut
+            if (q.autoFiltered || q.verdict === 'ÉVITER') tierRank = 2;
+            else if (q.verdict === 'PRIORITAIRE' || (q.score !== null && q.score >= 75)) tierRank = 0;
+            const sc = q.score !== null ? q.score : 50;
+            return { group: tierRank, negScore: -sc, orig: INITIAL_ASSET_ORDER[sym] || 0 };
+        }
+        const badge = document.getElementById('badge-' + sym);
+        const isClosed = badge && /\b(TP_HIT|SL_HIT|EXPIRED)\b/.test(badge.className);
+        if (isClosed) {
+            return { group: 3, negScore: 0, orig: INITIAL_ASSET_ORDER[sym] || 0 };
+        }
+        return { group: 4, negScore: 0, orig: INITIAL_ASSET_ORDER[sym] || 0 };
+    }
+
+    function sortCardsInGrids() {
+        ['grid-trad', 'grid-crypto'].forEach(gridId => {
+            const grid = document.getElementById(gridId);
+            if (!grid) return;
+            const cards = Array.from(grid.querySelectorAll('.card'));
+            cards.sort((a, b) => {
+                const symA = a.id.replace('card-', '');
+                const symB = b.id.replace('card-', '');
+                if (!sortByPriority) {
+                    return (INITIAL_ASSET_ORDER[symA] || 0) - (INITIAL_ASSET_ORDER[symB] || 0);
+                }
+                const rA = cardSortRank(symA);
+                const rB = cardSortRank(symB);
+                if (rA.group !== rB.group) return rA.group - rB.group;
+                if (rA.negScore !== rB.negScore) return rA.negScore - rB.negScore;
+                return rA.orig - rB.orig;
+            });
+            cards.forEach(c => grid.appendChild(c));
+        });
+    }
+
+    function toggleSortByPriority() {
+        sortByPriority = !sortByPriority;
+        try { localStorage.setItem('ictRadarSortPriority', sortByPriority ? 'true' : 'false'); } catch (e) {}
+        const btn = document.getElementById('sort-priority-btn');
+        if (btn) btn.classList.toggle('active', sortByPriority);
+        sortCardsInGrids();
+    }
+
     function applyFilter(filter, btn) {
         currentFilter = filter;
         // Uniquement les boutons du Scanner (les filtres du calendrier ont la même classe).
@@ -3320,7 +3557,7 @@
         refreshCardFilter();
     }
 
-    // Réappliqué aussi quand une position s'ouvre ou se ferme, pour que « En cours » reste à jour.
+    // Réappliqué aussi quand une position s'ouvre ou se ferme, pour que « En cours » et « Prioritaires » restent à jour.
     function refreshCardFilter() {
         let visible = 0;
         document.querySelectorAll('.card').forEach(card => {
@@ -3328,13 +3565,22 @@
             const cat = card.getAttribute('data-cat');
             let show = true;
             if (currentFilter === 'ACTIVE') show = activePositions.has(sym);
+            else if (currentFilter === 'PRIORITY') show = isPrioritySymbol(sym);
             else if (currentFilter === 'TRAD') show = cat === 'TRAD';
             else if (currentFilter === 'CRYPTO') show = cat === 'CRYPTO';
             card.style.display = show ? 'flex' : 'none';
             if (show) visible++;
         });
         const empty = document.getElementById('filter-empty');
-        if (empty) empty.style.display = visible === 0 ? '' : 'none';
+        if (empty) {
+            empty.textContent = currentFilter === 'PRIORITY'
+                ? "Aucune opportunité prioritaire en cours pour le moment."
+                : "Aucune position en cours pour le moment. Les cartes apparaîtront ici dès qu'un signal sera actif.";
+            empty.style.display = visible === 0 ? '' : 'none';
+        }
+        const sortBtn = document.getElementById('sort-priority-btn');
+        if (sortBtn) sortBtn.classList.toggle('active', sortByPriority);
+        sortCardsInGrids();
     }
 
     /* ===================== RESET ===================== */
@@ -3840,6 +4086,8 @@
         if (tags) tags.innerHTML = "";
         if (sizeRow) sizeRow.style.display = "none";
         if (atAlert) atAlert.style.display = "none";
+        const jBox = document.getElementById("jarvis-box-" + sym);
+        if (jBox) { jBox.style.display = "none"; jBox.innerHTML = ""; }
     }
 
     /* ===================== MAIN PROCESSOR ===================== */
@@ -3884,12 +4132,15 @@
                 if (sl && data.sl_price !== undefined) sl.textContent = formatDisplay(data.sl_price);
                 if (tp && data.tp_price !== undefined) tp.textContent = formatDisplay(data.tp_price);
                 if (tags) {
-                    let html = "";
+                    let html = directionChip(data.direction, data.tf);
+                    html += qualificationBadgeHtml(data);
                     if (data.quality && data.quality !== "--") html += `<span class="tag-chip ${qualityClass(data.quality)}">GRADE ${data.quality}</span>`;
                     if (data.grade && data.grade !== "--") html += `<span class="tag-chip stars">${data.grade}</span>`;
                     if (data.rr && data.rr !== "0.0") html += `<span class="tag-chip">R:R ${data.rr}:1</span>`;
+                    if (data.auto_filtered) html += `<span class="tag-chip tag-autofiltered" title="${escHtml(data.auto_reason || '')}">🛡️ AUTO-FILTRÉ</span>`;
                     tags.innerHTML = html;
                 }
+                renderJarvisBox(sym, data);
                 renderPositionSize(sym, data);
                 activePositions.add(sym);
                 updateActiveKpi();
@@ -4001,12 +4252,14 @@
 
         if (tags) {
             let html = directionChip(data.direction, data.tf);
+            html += qualificationBadgeHtml(data);
             if (data.quality && data.quality !== "--") html += `<span class="tag-chip ${qualityClass(data.quality)}">GRADE ${data.quality}</span>`;
             if (data.grade && data.grade !== "--") html += `<span class="tag-chip stars">${data.grade}</span>`;
             if (data.rr && data.rr !== "0.0") html += `<span class="tag-chip">R:R ${data.rr}:1</span>`;
             if (data.auto_filtered) html += `<span class="tag-chip tag-autofiltered" title="${(data.auto_reason || '').replace(/"/g, '&quot;')}">🛡️ AUTO-FILTRÉ</span>`;
             tags.innerHTML = html;
         }
+        renderJarvisBox(sym, data);
 
         const atAlert = document.getElementById("autotune-alert-" + sym);
         if (atAlert) {
@@ -5137,11 +5390,14 @@
         ws.onmessage = function (event) {
             try {
                 const data = JSON.parse(event.data);
+                if (!data || typeof data !== "object") return;
                 if (data.type === "sync_complete") { isSyncing = false; return; }
                 if (onLiveData(data)) return;
                 if (data.type === "last_alerts") { lastAlerts = data.last_alerts || {}; renderLastAlerts(); return; }
                 if (data.type === "storage") { storageStatus = data.storage || null; renderStorageBanner(); return; }
+                if (data.type === "qualification") { applyQualificationMessage(data); return; }
                 if (data.type === "event") { if (!isSyncing) pushMarketEventToast(data); return; }   // jamais vers processData : ce n'est pas un trade, la carte ne bouge pas
+                if (data.type !== undefined) return; // Ignore proprement tout nouveau type de message inconnu sans toucher aux cartes
                 processData(data, { silent: isSyncing });
             } catch (e) {
                 console.error("Erreur JSON:", e);
@@ -5192,8 +5448,13 @@
         const setupType = isBuy ? (Math.random() > 0.5 ? "SSL SWEEP" : "RETEST") : (Math.random() > 0.5 ? "BSL SWEEP" : "RETEST");
         const levels = { entry_price: entry, sl_price: sl, tp_price: tp, targets };
 
+        const simScore = grade === "A+" ? 85 : 68;
+        const simVerdict = simScore >= 75 ? "PRIORITAIRE" : "SURVEILLANCE";
+        const simReasons = [grade === "A+" ? "Grade A+ (+35)" : "Grade A (+25)", "Flux H1 aligné (+10)", "Sweep institutionnel (+15)", "Killzone active (+10)"];
+
         testPositions[sym] = {
             symbol: sym, direction: dir, status: setupType, quality: grade, rr: "3.4", ...levels,
+            confluence_score: simScore, confluence_verdict: simVerdict, confluence_reasons: simReasons,
             last_price: entry, best_r: 0, opened_at: new Date().toISOString(), last_update: new Date().toISOString()
         };
         renderOpenPositions();
@@ -5206,7 +5467,7 @@
             testPositions[sym].last_update = new Date().toISOString();
             renderOpenPositions();
             verifierObjectifsAtteints(testPositions, true);
-            processData({ symbol: sym, status: "PRICE_UPDATE", direction: dir, quality: grade, rr: "3.4", ...levels, current_price: px }, { local: true });
+            processData({ symbol: sym, status: "PRICE_UPDATE", direction: dir, quality: grade, rr: "3.4", ...levels, confluence_score: simScore, confluence_verdict: simVerdict, confluence_reasons: simReasons, current_price: px }, { local: true });
         }, delay);
         priceUpdate(-0.4, 2500);  // mouvement défavorable
         priceUpdate(2.3, 5000);   // au-delà de TP1 et TP2
@@ -5222,6 +5483,9 @@
             sl_price: sl,
             tp_price: tp,
             targets,
+            confluence_score: simScore,
+            confluence_verdict: simVerdict,
+            confluence_reasons: simReasons,
             current_price: entry
         }, { local: true });
 
