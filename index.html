@@ -1527,13 +1527,21 @@
     <div class="log-section">
         <div class="log-header">
             <span class="log-title">📔 Journal de trading (TradingView Webhooks)</span>
-            <span id="log-count" style="font-family: var(--font-mono); font-size: 11px; color: var(--text-muted);">0 signal reçu</span>
+            <label style="font-size: 12.5px; color: var(--text-muted); display: inline-flex; align-items: center; gap: 6px;">Stratégie
+                <select id="journal-strategy-filter" onchange="setJournalStrategyFilter(this.value)" style="background: var(--bg-card, #121821); color: #fff; border: 1px solid var(--border-color); border-radius: 6px; padding: 3px 8px; font-size: 12.5px;">
+                    <option value="ALL">Toutes</option>
+                    <option value="RADAR">Radar</option>
+                    <option value="MACD_RSI_MA200">MACD</option>
+                </select>
+            </label>
+            <span id="log-count" style="font-family: var(--font-mono); font-size: 12.5px; color: var(--text-muted);">0 signal reçu</span>
         </div>
+        <div id="journal-compare" style="overflow-x: auto; padding: 8px 14px; border-bottom: 1px solid var(--border-color);"></div>
         <div style="overflow-x: auto;">
             <table class="log-table">
                 <thead>
                     <tr>
-                        <th>Ouverture</th><th>Clôture</th><th>Actif</th><th>Sens</th><th>Pattern ICT</th><th>Session</th>
+                        <th>Ouverture</th><th>Clôture</th><th>Actif</th><th>Stratégie</th><th>Sens</th><th>Pattern ICT</th><th>Session</th>
                         <th>Qualité</th><th>Prix d'entrée</th><th>Prix de sortie</th><th>Motif</th><th>Résultat</th><th>Action</th>
                     </tr>
                 </thead>
@@ -3600,11 +3608,60 @@
         Promise.resolve().then(() => { journalRenderPending = false; renderJournalTable(); updateSummaryStrip(); refreshClosedCards(); });
     }
 
+    /* ---------- Stratégies : filtre du journal + comparatif ----------
+       Une ligne sans champ `strategy` est une ligne Radar (historique d'avant les stratégies). */
+    const JOURNAL_STRATEGIES = [['RADAR', 'Radar'], ['MACD_RSI_MA200', 'MACD']];
+    let journalStrategyFilter = 'ALL';
+    try { const f = localStorage.getItem('journalStrategyFilter'); if (f === 'ALL' || JOURNAL_STRATEGIES.some(x => x[0] === f)) journalStrategyFilter = f; } catch (e) {}
+    function rowStrategy(r) { return (r && r.strategy) ? r.strategy : 'RADAR'; }
+    function strategyShort(st) { const f = JOURNAL_STRATEGIES.find(x => x[0] === st); return f ? f[1] : String(st || 'RADAR').slice(0, 12); }
+    function filteredJournalRows() {
+        return journalStrategyFilter === 'ALL' ? journalRows : journalRows.filter(r => rowStrategy(r) === journalStrategyFilter);
+    }
+    // Recalcule les compteurs (win rate, R cumulé, PF, calendrier…) depuis les lignes du journal filtrées.
+    function recomputeJournalKpisFromRows() {
+        journalR = 0; journalWins = 0; journalLosses = 0; journalClosed = 0; journalTrades = [];
+        filteredJournalRows().filter(r => r.kind === 'exit' && r.r_multiple !== null && r.r_multiple !== undefined)
+            .sort((a, b) => (a.time || '').localeCompare(b.time || ''))
+            .forEach(r => {
+                journalR += r.r_multiple; journalClosed++;
+                if (r.r_multiple > 0) journalWins++; else if (r.r_multiple < 0) journalLosses++;
+                journalTrades.push({ rMultiple: r.r_multiple, time: r.time ? new Date(r.time + 'Z') : null, symbol: r.symbol, status: r.status });
+            });
+    }
+    function setJournalStrategyFilter(v) {
+        journalStrategyFilter = v;
+        try { localStorage.setItem('journalStrategyFilter', v); } catch (e) {}
+        refreshJournalKpis();
+        scheduleJournalRender();
+    }
+    function renderJournalCompare() {
+        const box = document.getElementById('journal-compare');
+        if (!box) return;
+        const stats = {};
+        journalRows.forEach(r => {
+            if (r.kind !== 'exit' || r.r_multiple === null || r.r_multiple === undefined) return;
+            const k = rowStrategy(r);
+            const o = stats[k] || (stats[k] = { n: 0, w: 0, r: 0, gw: 0, gl: 0 });
+            o.n++; o.r += r.r_multiple;
+            if (r.r_multiple > 0) { o.w++; o.gw += r.r_multiple; } else if (r.r_multiple < 0) o.gl += -r.r_multiple;
+        });
+        const keys = JOURNAL_STRATEGIES.map(x => x[0]).concat(Object.keys(stats).filter(k => !JOURNAL_STRATEGIES.some(x => x[0] === k)));
+        const rowsHtml = keys.map(k => {
+            const o = stats[k];
+            if (!o) return `<tr><td>${escHtml(strategyShort(k))}</td><td colspan="4" style="color: var(--text-muted);">aucun trade clôturé</td></tr>`;
+            const pf = o.gl > 0 ? (o.gw / o.gl).toFixed(2) : (o.gw > 0 ? '∞' : '--');
+            const rc = o.r > 0 ? 'var(--accent-green)' : (o.r < 0 ? 'var(--accent-red)' : '#fff');
+            return `<tr><td style="font-weight:700;color:#fff;">${escHtml(strategyShort(k))}</td><td>${o.n}</td><td>${Math.round(o.w / o.n * 100)}%</td><td style="color:${rc};">${o.r >= 0 ? '+' : ''}${o.r.toFixed(2)}R</td><td>${pf}</td></tr>`;
+        }).join('');
+        box.innerHTML = `<table class="log-table" style="width:auto;"><thead><tr><th>Comparatif</th><th>Trades</th><th>Réussite</th><th>R cumulé</th><th>Profit factor</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
+    }
+
     function buildJournalTrades(rows) {
         const sorted = [...rows].sort((a, b) => (a.time || '').localeCompare(b.time || ''));
         const open = {}, trades = [], orphans = [];
         sorted.forEach(r => {
-            const sym = r.symbol;
+            const sym = r.symbol + '|' + rowStrategy(r);   // un trade ne s'apparie qu'avec la même stratégie
             if (r.kind === 'entry') {
                 // Nouvelle entrée alors que la précédente n'a pas de sortie : la précédente est close
                 // « sortie non enregistrée » (jamais un résultat inventé).
@@ -3651,6 +3708,7 @@
             ${dateCellHtml(utcDate(e.time))}
             ${closeCell}
             <td style="font-weight: 700; color: #fff;">${e.symbol}${test}</td>
+            <td><span class="tag-chip"${e.config ? ` title="${escHtml(e.config)}"` : ''}>${escHtml(strategyShort(rowStrategy(e)))}</span></td>
             <td style="color: ${dirColor}; font-weight: 700; white-space: nowrap;">${dirLabel(dir) || dir || '--'}</td>
             <td style="color: #cbd5e1;">${setupIctLabel(e.status)}</td>
             ${sessionCellHtml(e.session || (x && x.session_at_entry))}
@@ -3664,7 +3722,10 @@
     }
 
     function renderJournalTable() {
-        const { trades, orphans } = buildJournalTrades(journalRows);
+        const sel = document.getElementById('journal-strategy-filter');
+        if (sel && sel.value !== journalStrategyFilter) sel.value = journalStrategyFilter;
+        renderJournalCompare();
+        const { trades, orphans } = buildJournalTrades(filteredJournalRows());
         window._cachedJournalTrades = trades;
         document.getElementById('log-body').innerHTML = trades.map((t, idx) => tradeRowHtml(t, idx)).join('');
         document.getElementById('log-empty').style.display = trades.length || orphans.length ? 'none' : '';
@@ -3675,7 +3736,7 @@
         document.getElementById('journal-orphans-count').textContent = `${orphans.length} sortie(s)`;
         document.getElementById('journal-orphans-body').innerHTML = orphans.map(o => `<tr>
             ${dateCellHtml(utcDate(o.time))}
-            <td style="font-weight: 700; color: #fff;">${o.symbol}</td>
+            <td style="font-weight: 700; color: #fff;">${o.symbol} <span class="tag-chip">${escHtml(strategyShort(rowStrategy(o)))}</span></td>
             ${statusCellHtml(o.status)}
             ${resultCellHtml(null, null, unavailableReason(o))}
             <td>—</td>
@@ -3707,7 +3768,7 @@
     // de page — avant connectWebSocket(). Les reconnexions WebSocket rejouent market_state en
     // mode silencieux (voir processData/isSyncing) et ne repassent jamais par ici : pas de doublon.
     const renderedJournalKeys = new Set();
-    function journalRowKey(row) { return [row.kind, row.time, row.symbol, row.status].join('|'); }
+    function journalRowKey(row) { return [row.kind, row.time, row.symbol, row.status, row.strategy || 'RADAR'].join('|'); }
 
     // Ajoute une ligne serveur au tableau + aux stats, une seule fois (clé unique : une ligne
     // reçue en direct pendant le rechargement de l'historique n'est pas affichée deux fois).
@@ -3718,23 +3779,21 @@
         journalRows.push(row);
         totalAlerts++;
         scheduleJournalRender();
-        if (row.kind === 'entry') delete closedTrades[row.symbol];
-        if (row.kind === 'exit' && row.sl_price && row.tp_price) {
+        // Cartes, jauges et panneau latéral : propres au Radar. Les autres stratégies n'y touchent pas.
+        const isRadarRow = rowStrategy(row) === 'RADAR';
+        if (isRadarRow && row.kind === 'entry') delete closedTrades[row.symbol];
+        if (isRadarRow && row.kind === 'exit' && row.sl_price && row.tp_price) {
             rememberClosedTrade(row.symbol, { ...row, status: row.entry_status }, row.status, row.exit_price, row.best_r);
             renderCardGauge(row.symbol);
             syncCardDirection(row.symbol);
             if (currentModalSymbol === row.symbol) updateModalSidePanel(row.symbol);
         }
-        if (row.kind === 'exit' && row.r_multiple !== null && row.r_multiple !== undefined) {
-            journalR += row.r_multiple;
-            journalClosed++;
-            if (row.r_multiple > 0) journalWins++; else if (row.r_multiple < 0) journalLosses++;
-            journalTrades.push({ rMultiple: row.r_multiple, time: row.time ? new Date(row.time + 'Z') : null, symbol: row.symbol, status: row.status });
-        }
+        // Les compteurs sont recalculés depuis les lignes (selon le filtre) par refreshJournalKpis().
         return true;
     }
 
     function refreshJournalKpis() {
+        recomputeJournalKpisFromRows();
         document.getElementById("kpi-total").textContent = totalAlerts;
         updateJournalStats();
         recomputePerformancePanel();
