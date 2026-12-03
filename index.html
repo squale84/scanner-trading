@@ -677,6 +677,7 @@
     .pos-r { margin-left: auto; font-family: var(--font-mono); font-weight: 700; font-size: 14px; }
     .pos-note { font-size: 12px; color: var(--text-faint); margin-top: 8px; font-family: var(--font-mono); }
     .pos-note.stale { color: var(--accent-gold); }
+    .pos-note.stale-long { color: var(--accent-red); font-weight: 700; }
     .gauge { position: relative; height: 62px; margin: 8px 10px 0; }
     .gauge-track {
         position: absolute; left: 0; right: 0; top: 26px; height: 6px; border-radius: 3px;
@@ -1169,6 +1170,29 @@
     .card[data-collapsed="1"] .progress-wrapper { margin-bottom: 8px; }
     .card[data-collapsed="1"] .btn-chart { padding: 5px 10px; font-size: 12.5px; }
 
+    /* ============ CARTE ACTIVE RÉDUITE (choix de l'utilisateur) ============
+       Une carte qui porte un trade (position en cours, ou résultat TP touché / SL touché / expirée avant le repli automatique de 2 h)
+       peut être réduite en tuile : nom, sens (achat / vente), badge d'état, Reset, barre de progression avec
+       SL / Entrée / TP1-TP3 et marqueur du prix. Les niveaux détaillés, les étiquettes, la taille, la liste des TP et le bouton graphique
+       sont masqués. Attribut data-compact (comme data-collapsed) : il survit aux réécritures de card.className. */
+    .btn-compact { display: none; background: var(--bg-inset); border: 1px solid #2b3648; color: var(--text-muted); border-radius: 6px;
+        font-size: 11px; line-height: 1; padding: 4px 7px; cursor: pointer; }
+    .btn-compact:hover { color: #fff; border-color: #37455a; }
+    .card[data-trade="1"] .btn-compact { display: inline-flex; }
+    .card[data-collapsed="1"] .btn-compact { display: none; }   /* tuile déjà repliée automatiquement 2 h après la clôture */
+    .card[data-compact="1"] { padding: 10px 14px; }
+    .card[data-compact="1"] .card-top { margin-bottom: 2px; }
+    .card[data-compact="1"] .sym-sub,
+    .card[data-compact="1"] .tags-row,
+    .card[data-compact="1"] .metrics,
+    .card[data-compact="1"] .card-footer,
+    .card[data-compact="1"] .card-autotune-alert,
+    .card[data-compact="1"] .card-gauge .pos-note,
+    .card[data-compact="1"] .gauge-px,
+    .card[data-compact="1"] [id^="simple-bar-"] { display: none; }
+    .card[data-compact="1"] .gauge { height: 46px; margin-top: 0; }
+    .card[data-compact="1"] .progress-wrapper { margin-bottom: 0; }
+
     /* ============ BANDEAU DE SYNTHÈSE (scanner) ============ */
     .summary-strip {
         display: grid;
@@ -1246,7 +1270,9 @@
         <select class="btn-nav" id="voice-select" onchange="onVoiceChange()" aria-label="Voix des annonces" title="Voix des annonces vocales (signaux, macros). Le choix est mémorisé dans ce navigateur ; la liste dépend des voix françaises installées sur cet appareil.">
             <option value="">🗣️ Voix par défaut</option>
         </select>
+        <button class="btn-nav" id="voice-test" onclick="testerVoix()" title="Dit une phrase test et indique à l'écran si la voix part ou pourquoi elle ne part pas (utile sur téléphone).">🔈 Test voix</button>
         <button class="btn-nav" onclick="openQrModal()">📱 QR Mobile</button>
+        <button class="btn-nav" id="telegram-test" onclick="testerTelegram()" title="Envoie un message de test sur ton Telegram (notifications sur téléphone verrouillé : entrée, objectifs TP1-TP3, sortie).">🔔 Test Telegram</button>
         <button class="btn-nav" id="bg-toggle" onclick="toggleBackground()" title="Affiche ou masque le décor de bougies en arrière-plan (choix mémorisé dans ce navigateur).">🕯️ Fond ON</button>
         <button class="btn-nav" id="admin-lock-btn" onclick="adminLogout()" style="display:none;" title="Ferme la session administrateur sur cet appareil : le Reset redemandera le code.">🔒 Verrouiller</button>
         <div class="system-pill" title="Connexion entre cette page et le serveur. Ne garantit pas que chaque alerte TradingView fonctionne : voir « Dernière alerte » sur chaque carte du Scanner.">
@@ -1345,11 +1371,12 @@
     <div class="controls-bar">
         <div class="filter-group">
             <span class="filter-label">Filtrer</span>
-            <button class="filter-btn active" onclick="applyFilter('ALL', this)">TOUS (18)</button>
+            <button class="filter-btn active" id="filter-all-btn" onclick="applyFilter('ALL', this)">TOUS (18)</button>
             <button class="filter-btn" onclick="applyFilter('ACTIVE', this)">EN COURS</button>
             <button class="filter-btn" onclick="applyFilter('PRIORITY', this)" title="Affiche uniquement les opportunités actives qualifiées PRIORITAIRE (score >= 75 ou verdict Jarvis PRIORITAIRE)">⭐ PRIORITAIRES</button>
             <button class="filter-btn" onclick="applyFilter('TRAD', this)">TRADITIONNEL</button>
             <button class="filter-btn" onclick="applyFilter('CRYPTO', this)">CRYPTO</button>
+            <button class="filter-btn" id="compact-all-toggle" onclick="toggleToutesCartesCompactes()" title="Réduit ou agrandit toutes les cartes qui portent un trade (en cours ou avec son résultat) : nom, sens, barre de progression avec TP1-TP4. Le chevron ▾ de chaque carte règle une carte seule.">📏 POSITIONS RÉDUITES : NON</button>
         </div>
         <div class="right-controls">
             <button class="filter-btn active" id="sort-priority-btn" onclick="toggleSortByPriority()" title="Trie automatiquement les grilles en plaçant les opportunités actives prioritaires et au meilleur score en tête">⇅ Tri : Score &amp; Priorité</button>
@@ -1374,7 +1401,7 @@
     <div class="section-container" id="sec-trad">
         <div class="section-header">
             <div class="section-tag tag-trad"><span>🏛️ INDICES, MATIÈRES PREMIÈRES &amp; FOREX</span></div>
-            <span class="count-pill">9 ACTIFS</span>
+            <span class="count-pill" id="count-trad">9 ACTIFS</span>
         </div>
         <div class="grid" id="grid-trad"></div>
     </div>
@@ -1383,7 +1410,7 @@
     <div class="section-container" id="sec-crypto" style="margin-top: 8px;">
         <div class="section-header">
             <div class="section-tag tag-crypto"><span>⚡ MARCHÉ CRYPTOMONNAIES (24/7)</span></div>
-            <span class="count-pill">9 ACTIFS</span>
+            <span class="count-pill" id="count-crypto">9 ACTIFS</span>
         </div>
         <div class="grid" id="grid-crypto"></div>
     </div>
@@ -1918,6 +1945,7 @@
             <div class="card-top">
                 <div class="sym-group"><span class="sym-name">${sym}</span><span class="sym-sub">${label.text}</span></div>
                 <div class="badge-wrapper">
+                    <button class="btn-compact" id="compact-${sym}" onclick="toggleCarteCompacte('${sym}')" title="Réduire cette position (nom, sens, barre de progression)">▾</button>
                     <button class="btn-reset" id="reset-${sym}" onclick="resetAsset('${sym}')">✕ Reset</button>
                     <span class="badge-status" id="badge-${sym}">STANDBY</span>
                 </div>
@@ -1950,6 +1978,11 @@
         ASSETS.TRAD.forEach(a => tradGrid.insertAdjacentHTML("beforeend", cardTemplate(a.sym, { text: a.label, cat: "TRAD" })));
         const cryptoGrid = document.getElementById("grid-crypto");
         ASSETS.CRYPTO.forEach(a => cryptoGrid.insertAdjacentHTML("beforeend", cardTemplate(a.sym, { text: a.label, cat: "CRYPTO" })));
+        // Compteurs déduits de la liste des actifs : ils ne se périment plus quand on ajoute une carte.
+        const nbTrad = ASSETS.TRAD.length, nbCrypto = ASSETS.CRYPTO.length;
+        const btnTous = document.getElementById("filter-all-btn");
+        if (btnTous) btnTous.textContent = `TOUS (${nbTrad + nbCrypto})`;
+        [["count-trad", nbTrad], ["count-crypto", nbCrypto]].forEach(([id, n]) => { const el = document.getElementById(id); if (el) el.textContent = `${n} ACTIFS`; });
     }
     buildGrids();
 
@@ -2594,6 +2627,20 @@
         renderModalGauge();
     }
 
+    // Position sans nouvelles : le Radar envoie une mise à jour toutes les 5 minutes tant que le trade est ouvert. Au-delà de SEUIL_SANS_NOUVELLES_MIN la carte porte
+    // « sans nouvelles depuis … » ; au-delà de SUIVI_INTERROMPU_MIN elle est marquée « suivi interrompu » (alerte TradingView expirée ou arrêtée, par exemple).
+    // La position n'est JAMAIS clôturée ni chiffrée à partir de là : le résultat reste « indisponible » tant que le Radar n'envoie pas la sortie.
+    const SEUIL_SANS_NOUVELLES_MIN = 12;
+    const SUIVI_INTERROMPU_MIN = 60;
+    // <formatDureeSansNouvelles>
+    function formatDureeSansNouvelles(min) {
+        const m = Math.max(0, Math.round(Number(min) || 0));
+        if (m < 60) return `${m} min`;
+        if (m < 1440) return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`;
+        return `${Math.floor(m / 1440)} j ${Math.floor((m % 1440) / 60)} h`;
+    }
+    // </formatDureeSansNouvelles>
+
     function renderOpenPositions() {
         updateSummaryStrip();   // le compteur « en cours » du bandeau suit l'état serveur des positions
         const list = document.getElementById('pos-list');
@@ -2611,7 +2658,8 @@
             const rColor = prog.r === null ? 'var(--text-muted)' : (prog.r >= 0 ? 'var(--accent-green)' : 'var(--accent-red)');
             const upd = pos.last_update ? new Date(pos.last_update + (pos.isTest ? '' : 'Z')) : null;
             const ageMin = upd ? (Date.now() - upd.getTime()) / 60000 : null;
-            const stale = !pos.isTest && ageMin !== null && ageMin > 12;
+            const stale = !pos.isTest && ageMin !== null && ageMin > SEUIL_SANS_NOUVELLES_MIN;
+            const interrompu = stale && ageMin >= SUIVI_INTERROMPU_MIN;
             const opened = pos.opened_at ? new Date(pos.opened_at + (pos.isTest ? '' : 'Z')).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '?';
             return `
             <div class="pos-card ${dirCls}">
@@ -2627,7 +2675,8 @@
                     <span class="pos-r" style="color:${rColor};">${rTxt}${prog.valid ? ` · ${prog.pct}% vers TP` : ''}</span>
                 </div>
                 ${gaugeHtml(pos)}
-                <div class="pos-note${stale ? ' stale' : ''}">Dernier prix ${formatDisplay(pos.last_price)} · reçu ${upd ? upd.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '--'}${stale ? ` · ⚠ aucune mise à jour depuis ${Math.round(ageMin)} min` : ''}</div>
+                ${(() => { const c = conseilStopSuiveur(pos); return c ? `<div class="pos-note" style="color: var(--accent-gold); font-weight: 700;">🎯 TP${c.numero} atteint → stop suiveur conseillé : ${c.consigne}</div>` : ''; })()}
+                <div class="pos-note${stale ? ' stale' : ''}${interrompu ? ' stale-long' : ''}">Dernier prix ${formatDisplay(pos.last_price)} · reçu ${upd ? upd.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '--'}${stale ? ` · ⚠ sans nouvelles depuis ${formatDureeSansNouvelles(ageMin)}` : ''}${interrompu ? ' · suivi interrompu : résultat indisponible' : ''}</div>
             </div>`;
         }).join('');
         renderAllGauges();
@@ -2643,7 +2692,78 @@
         }
         serverPositions = positions || {};
         renderOpenPositions();
+        verifierObjectifsAtteints(serverPositions, false);
+        objectifsInitialises = true;
         return true;
+    }
+
+    /* ===================== ALERTE « OBJECTIF ATTEINT » + STOP SUIVEUR (TP1, TP2, TP3) =====================
+       Quand une position en cours atteint un objectif intermédiaire, la page prévient (message + voix) et indique où remonter le stop :
+         TP1 atteint -> stop à l'entrée ; TP2 atteint -> stop sur TP1 ; TP3 atteint -> stop sur TP2.
+       C'est un CONSEIL : le site ne déplace aucun stop (l'ordre est à passer chez ton courtier). Le dernier objectif (TP final)
+       n'est pas concerné : le Radar annonce déjà la sortie. L'atteinte est lue sur le meilleur R de la position (clôtures M5 du Radar).
+       Chaque objectif n'est annoncé qu'une fois par trade, même après un F5 ; au premier chargement de la page, les objectifs déjà
+       atteints sont notés sans être annoncés. */
+    const OBJECTIFS_CLE = 'ictRadarObjectifsAnnonces';
+    const objectifsMemoire = new Set();
+    let objectifsInitialises = false;
+    function objectifDejaAnnonce(cle) {
+        if (objectifsMemoire.has(cle)) return true;
+        try { if ((JSON.parse(localStorage.getItem(OBJECTIFS_CLE) || '{}') || {})[cle]) { objectifsMemoire.add(cle); return true; } } catch (e) {}
+        return false;
+    }
+    function marquerObjectifAnnonce(cle) {
+        objectifsMemoire.add(cle);
+        try {
+            const maintenant = Date.now();
+            let m = {};
+            try { m = JSON.parse(localStorage.getItem(OBJECTIFS_CLE) || '{}') || {}; } catch (e) { m = {}; }
+            Object.keys(m).forEach(k => { if (maintenant - m[k] > 3 * 86400000) delete m[k]; });   // purge après 3 jours
+            m[cle] = maintenant;
+            localStorage.setItem(OBJECTIFS_CLE, JSON.stringify(m));
+        } catch (e) {}
+    }
+    function ciblesIntermediaires(pos) {
+        const t = (Array.isArray(pos.targets) ? pos.targets : []).map(x => ({ r: parseFloat(x.r), p: x.p })).filter(x => isFinite(x.r)).sort((a, b) => a.r - b.r);
+        return t.slice(0, Math.min(t.length - 1, 3));   // TP1..TP3, jamais le dernier objectif
+    }
+    // Plus haut objectif intermédiaire atteint (1..3) et consigne de stop ; null si aucun.
+    function conseilStopSuiveur(pos) {
+        const cibles = ciblesIntermediaires(pos);
+        const best = Number(pos.best_r) || 0;
+        let h = -1;
+        cibles.forEach((c, i) => { if (best >= c.r) h = i; });
+        if (h < 0) return null;
+        const consigne = h === 0 ? `à l'entrée (${formatDisplay(pos.entry_price)})` : `sur le TP${h} (${formatDisplay(cibles[h - 1].p)})`;
+        const voix = h === 0 ? `à l'entrée, ${spokenNumber(String(pos.entry_price))}` : `sur le T P ${h}, ${spokenNumber(String(cibles[h - 1].p))}`;
+        return { numero: h + 1, consigne, voix };
+    }
+    function verifierObjectifsAtteints(positions, test) {
+        Object.values(positions || {}).forEach(pos => {
+            const cibles = ciblesIntermediaires(pos);
+            const c = conseilStopSuiveur(pos);
+            if (!c) return;
+            const id = test ? `test|${pos.symbol}|${pos.opened_at}` : (pos.trade_id || `${pos.symbol}|${pos.opened_at}`);
+            let nouveau = false;
+            for (let i = 0; i < c.numero; i++) {   // tous les objectifs atteints sont notés ; un seul message pour le plus haut
+                const cle = `objectif|${id}|${i + 1}`;
+                if (!objectifDejaAnnonce(cle)) { marquerObjectifAnnonce(cle); nouveau = true; }
+            }
+            if (!nouveau || (!objectifsInitialises && !test)) return;   // premier chargement : noté sans annonce
+            const nom = SPOKEN_NAMES[pos.symbol] || pos.symbol;
+            const texte = `${test ? 'Test : ' : ''}TP${c.numero} atteint sur ${pos.symbol} : stop suiveur ${c.consigne}`;
+            const stack = document.getElementById('toast-stack');
+            if (stack) {
+                const toast = document.createElement('div');
+                toast.className = 'toast tp';
+                toast.innerHTML = `<div class="toast-top"><span class="toast-sym">🎯 ${pos.symbol}</span><span class="toast-time">${formatTime()}</span></div>
+                    <div class="toast-msg"></div><div class="toast-hint">Conseil : le site ne déplace aucun stop, à toi de le monter.</div>`;
+                toast.querySelector('.toast-msg').textContent = `${test ? '(Test) ' : ''}TP${c.numero} atteint : monte ton stop ${c.consigne}`;
+                stack.appendChild(toast);
+                setTimeout(() => { toast.classList.add('closing'); setTimeout(() => toast.remove(), 250); }, 12000);
+            }
+            triggerNotification(pos.symbol, null, `${test ? 'Test. ' : ''}${nom.replace(/^(Le |L')/, m => m.toLowerCase())} : objectif ${c.numero} atteint. Monte ton stop suiveur ${c.voix}.`);
+        });
     }
 
     async function loadPositionsFromServer() {
@@ -2824,6 +2944,7 @@
             utterance.pitch = 1.0;
             const frVoice = voixChoisie();
             if (frVoice) utterance.voice = frVoice;
+            surveillerVoix(utterance, false);
             window.speechSynthesis.speak(utterance);
         } catch (e) {
             console.warn("Erreur synthèse vocale:", e);
@@ -2865,14 +2986,92 @@
         const sel = document.getElementById('voice-select');
         try { localStorage.setItem(VOIX_CLE, sel.value); } catch (e) {}
         if (!('speechSynthesis' in window)) return;
-        try {   // essai immédiat avec la voix choisie
+        testerVoix();   // essai immédiat avec la voix choisie
+    }
+
+    /* Diagnostic de la voix : au lieu d'un silence sans explication (fréquent sur téléphone), un message à l'écran dit si la voix part
+       ou pourquoi elle ne part pas. */
+    let dernierMessageVoix = 0;
+    function messageVoix(texte, probleme) {
+        const maintenant = Date.now();
+        if (probleme) {
+            if (maintenant - dernierMessageVoix < 30000) return;   // pas de rafale de messages
+            dernierMessageVoix = maintenant;
+        }
+        const stack = document.getElementById('toast-stack');
+        if (!stack) return;
+        const t = document.createElement('div');
+        t.className = 'toast ' + (probleme ? 'sl' : 'tp');
+        t.innerHTML = '<div class="toast-top"><span class="toast-sym">🔈 Voix</span></div><div class="toast-msg"></div>';
+        t.querySelector('.toast-msg').textContent = texte;
+        stack.appendChild(t);
+        setTimeout(() => { t.classList.add('closing'); setTimeout(() => t.remove(), 250); }, probleme ? 14000 : 6000);
+    }
+    function expliquerErreurVoix(code) {
+        if (code === 'not-allowed') return 'Le navigateur bloque le son tant que tu n’as pas touché la page : touche l’écran une fois, puis appuie sur « Test voix ».';
+        if (code === 'language-unavailable' || code === 'voice-unavailable' || code === 'synthesis-unavailable') return 'Aucune voix française utilisable sur cet appareil : installe la voix française dans les réglages de synthèse vocale du téléphone.';
+        if (code === 'audio-busy' || code === 'audio-hardware') return 'La sortie audio est occupée ou indisponible (appel, autre application) : réessaie.';
+        return 'La voix a échoué (' + (code || 'erreur inconnue') + ').';
+    }
+    function surveillerVoix(u, test) {
+        let demarre = false;
+        u.onstart = () => {
+            demarre = true;
+            if (test) messageVoix('Voix lancée : ' + (u.voice ? u.voice.name : 'voix par défaut du téléphone') + '. Si tu n’entends rien, monte le volume média (pas celui des sonneries).', false);
+        };
+        u.onerror = (e) => {
+            if (e.error === 'interrupted' || e.error === 'canceled') return;   // coupée volontairement par une annonce suivante
+            messageVoix(expliquerErreurVoix(e.error), true);
+        };
+        if (test) setTimeout(() => {
+            if (!demarre) messageVoix('La voix ne démarre pas (aucun son produit). Vérifie qu’une voix française est installée dans la synthèse vocale du téléphone, puis recharge la page et réessaie.', true);
+        }, 3500);
+    }
+    function testerVoix() {
+        if (!('speechSynthesis' in window)) {
+            messageVoix('Ce navigateur n’a pas de synthèse vocale : essaie Chrome ou Samsung Internet.', true);
+            return;
+        }
+        const fr = voixFrancaises().length;
+        if (!fr) messageVoix('Aucune voix française trouvée par le navigateur (' + window.speechSynthesis.getVoices().length + ' voix au total). La voix par défaut du téléphone sera tentée.', true);
+        try {
             window.speechSynthesis.cancel();
             const u = new SpeechSynthesisUtterance('Signal d’achat sur le Nasdaq. Entrée, stop, objectif.');
             u.lang = 'fr-FR';
             const v = voixChoisie();
             if (v) u.voice = v;
-            window.speechSynthesis.speak(u);
-        } catch (e) {}
+            surveillerVoix(u, true);
+            setTimeout(() => {   // petit délai après cancel() : certains Chrome Android ignorent un speak() immédiat
+                try { window.speechSynthesis.resume(); window.speechSynthesis.speak(u); } catch (e) { messageVoix('La voix a échoué (' + e.message + ').', true); }
+            }, 80);
+        } catch (e) {
+            messageVoix('La voix a échoué (' + e.message + ').', true);
+        }
+    }
+
+    /* Notifications Telegram (téléphone verrouillé) : le serveur envoie les messages ; ce bouton vérifie seulement que la liaison marche. */
+    function toastTelegram(texte, probleme) {
+        const stack = document.getElementById('toast-stack');
+        if (!stack) return;
+        const t = document.createElement('div');
+        t.className = 'toast ' + (probleme ? 'sl' : 'tp');
+        t.innerHTML = '<div class="toast-top"><span class="toast-sym">🔔 Telegram</span></div><div class="toast-msg"></div>';
+        t.querySelector('.toast-msg').textContent = texte;
+        stack.appendChild(t);
+        setTimeout(() => { t.classList.add('closing'); setTimeout(() => t.remove(), 250); }, probleme ? 14000 : 7000);
+    }
+    async function testerTelegram() {
+        try {
+            const res = await fetch('/api/notifications/test', { method: 'POST' });
+            const d = await res.json().catch(() => ({}));
+            if (d.ok) toastTelegram('Message de test envoyé : regarde ton Telegram.', false);
+            else if (d.raison === 'non_configure') toastTelegram('Telegram n\u2019est pas configuré sur le serveur : le jeton du bot et l\u2019identifiant de conversation manquent (réglages Render).', true);
+            else if (d.raison === 'trop_rapide') toastTelegram('Patiente une trentaine de secondes entre deux tests.', true);
+            else if (/^http_(400|401|403|404)$/.test(d.raison || '')) toastTelegram('Telegram a refusé le message (' + d.raison.replace('http_', 'code ') + ') : vérifie le jeton du bot et l\u2019identifiant de conversation, et envoie d\u2019abord un message à ton bot.', true);
+            else toastTelegram('Envoi impossible (' + (d.raison || 'erreur ' + res.status) + ').', true);
+        } catch (e) {
+            toastTelegram('Serveur injoignable : réessaie dans un instant.', true);
+        }
     }
 
     if ('speechSynthesis' in window) {
@@ -3074,6 +3273,7 @@
             const frVoice = voixChoisie();
             if (frVoice) utterance.voice = frVoice;
             utterance.rate = detail ? 1.0 : 1.05;   // annonce détaillée (prix) : un peu plus lente pour bien entendre les chiffres
+            surveillerVoix(utterance, false);
             window.speechSynthesis.speak(utterance);
         }
     }
@@ -3492,6 +3692,55 @@
     function updateActiveKpi() {
         document.getElementById("kpi-active").textContent = activePositions.size;
         refreshCardFilter();
+        appliquerCartesCompactes();
+    }
+
+    /* Cartes réduites : choix mémorisé dans ce navigateur. « defaut » = réglage du bouton global ; « perso » = choix d'une carte
+       précise (chevron), prioritaire sur le réglage global. Seule une carte qui porte un trade (en cours ou avec son résultat) est
+       concernée ; une carte au repos n'est jamais réduite par ce choix. */
+    const CARTES_COMPACTES_CLE = 'ictRadarCartesCompactes';
+    let cartesCompactes = { defaut: false, perso: {} };
+    try {
+        const sauve = JSON.parse(localStorage.getItem(CARTES_COMPACTES_CLE) || 'null');
+        if (sauve && typeof sauve === 'object') cartesCompactes = { defaut: !!sauve.defaut, perso: (sauve.perso && typeof sauve.perso === 'object') ? sauve.perso : {} };
+    } catch (e) {}
+    function carteCompacte(sym) {
+        const p = cartesCompactes.perso[sym];
+        return p === true || p === false ? p : cartesCompactes.defaut;
+    }
+    function sauverCartesCompactes() {
+        try { localStorage.setItem(CARTES_COMPACTES_CLE, JSON.stringify(cartesCompactes)); } catch (e) {}
+    }
+    function appliquerCartesCompactes() {
+        document.querySelectorAll('.card').forEach(card => {
+            const sym = card.id.replace('card-', '');
+            const badge = document.getElementById('badge-' + sym);
+            const resultat = card.classList.contains('hit-tp') || card.classList.contains('hit-sl') || !!(badge && badge.classList.contains('EXPIRED'));
+            const avecTrade = card.classList.contains('active-buy') || card.classList.contains('active-sell') || resultat;
+            const reduite = carteCompacte(sym);
+            if (avecTrade) card.dataset.trade = '1'; else delete card.dataset.trade;
+            if (avecTrade && reduite) card.dataset.compact = '1'; else delete card.dataset.compact;
+            const b = document.getElementById('compact-' + sym);
+            if (b) {
+                b.textContent = reduite ? '▸' : '▾';
+                b.title = reduite ? 'Agrandir cette position (niveaux, TP, taille, graphique)' : 'Réduire cette position (nom, sens, barre de progression)';
+            }
+        });
+        const g = document.getElementById('compact-all-toggle');
+        if (g) {
+            g.textContent = '📏 POSITIONS RÉDUITES : ' + (cartesCompactes.defaut ? 'OUI' : 'NON');
+            g.classList.toggle('active', cartesCompactes.defaut);
+        }
+    }
+    function toggleCarteCompacte(sym) {
+        cartesCompactes.perso[sym] = !carteCompacte(sym);
+        sauverCartesCompactes();
+        appliquerCartesCompactes();
+    }
+    function toggleToutesCartesCompactes() {
+        cartesCompactes = { defaut: !cartesCompactes.defaut, perso: {} };   // le bouton global remet toutes les cartes sur le même réglage
+        sauverCartesCompactes();
+        appliquerCartesCompactes();
     }
 
     function suggestedSize(entry, sl) {
@@ -4608,8 +4857,8 @@
         } else if (htfAligned === false) {
             items.push({
                 icon: '❌',
-                title: `Contre-Flux H1 (Reversal à contre-courant)`,
-                desc: `Signal à contre-tendance de la structure H1 : probabilité statistique réduite.`
+                title: `H1 non aligné (pas de soutien du flux H1)`,
+                desc: `Le Radar ne voit ni biais H1 ${isBuy ? 'haussier' : 'baissier'} ni zone H1 testée dans le sens du trade : le flux supérieur est neutre ou contraire. Signal sans appui de l'H1, pas forcément à contre-tendance.`
             });
         } else {
             items.push({
@@ -4700,7 +4949,7 @@
             if (!pdOk) flaws.push(`entrée à contre-courant de la zone ${pdZone}`);
             if (!isInstLiq) flaws.push('absence de vrai balayage de liquidité institutionnelle');
             if (!inKz) flaws.push('trade exécuté hors Killzone');
-            if (htfAligned === false) flaws.push('lutte directe contre le flux H1');
+            if (htfAligned === false) flaws.push('pas de soutien du flux H1 (neutre ou contraire)');
 
             const flawTxt = flaws.length ? flaws.join(', ') : 'invalidation par volatilité de marché';
             pmText.innerHTML = `<strong>Invalidation rapide :</strong> Le trade n'a jamais développé de momentum favorable (MFE max de ${bestR > 0 ? '+' + bestR.toFixed(2) + 'R' : '0R'}). Faiblesses constatées : <em>${flawTxt}</em>.`;
@@ -4786,8 +5035,19 @@
             const eTs = tradeData.entryTime || '';
             const xTs = tradeData.exitTime || '';
 
-            const url = `/api/candles?symbol=${encodeURIComponent(sym)}&entry_ts=${encodeURIComponent(eTs)}&exit_ts=${encodeURIComponent(xTs)}&entry_price=${ep}&sl_price=${sl}&tp_price=${tp}&exit_price=${xp}&best_r=${bestR}&direction=${dir}`;
-            const resp = await fetch(url);
+            // Un paramètre numérique vide (position encore ouverte : pas de prix de sortie, pas de meilleur R) fait refuser la
+            // requête par le serveur (422) : on n'envoie que les paramètres renseignés.
+            const params = new URLSearchParams({ symbol: sym, entry_ts: eTs });
+            if (xTs) params.set('exit_ts', xTs);
+            if (dir) params.set('direction', dir);
+            [['entry_price', ep], ['sl_price', sl], ['tp_price', tp], ['exit_price', xp], ['best_r', bestR]].forEach(([cle, v]) => {
+                if (v !== '' && v !== null && v !== undefined && isFinite(Number(v))) params.set(cle, v);
+            });
+            const resp = await fetch('/api/candles?' + params.toString());
+            if (!resp.ok) {
+                if (loadingText) loadingText.textContent = `Bougies indisponibles (erreur ${resp.status}).`;
+                return;
+            }
             const data = await resp.json();
 
             if (data.status === 'success' && data.candles && data.candles.length > 0) {
@@ -5334,6 +5594,7 @@
             testPositions[sym].best_r = Math.max(testPositions[sym].best_r, r);
             testPositions[sym].last_update = new Date().toISOString();
             renderOpenPositions();
+            verifierObjectifsAtteints(testPositions, true);
             processData({ symbol: sym, status: "PRICE_UPDATE", direction: dir, quality: grade, rr: "3.4", ...levels, confluence_score: simScore, confluence_verdict: simVerdict, confluence_reasons: simReasons, current_price: px }, { local: true });
         }, delay);
         priceUpdate(-0.4, 2500);  // mouvement défavorable
@@ -5984,6 +6245,7 @@
     }
 
     loadPortfolioVal();
+    appliquerCartesCompactes();
     recomputePerformancePanel();
     initJournalTabs();
     initCalendarCache();
