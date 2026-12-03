@@ -1602,6 +1602,83 @@ async def test_notification():
     ok, motif = await _telegram_envoyer("🔔 Test du scanner : si tu lis ce message, les notifications Telegram fonctionnent.")
     return {"ok": ok, "raison": motif}
 
+@app.post("/api/qualify")
+async def qualify_opportunity(request: Request):
+    if not _jarvis_secret():
+        return JSONResponse(status_code=503, content={"error": "jarvis_secret_not_configured"})
+    if not _jarvis_authorized(request):
+        return JSONResponse(status_code=401, content={"error": "auth_required"})
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse(status_code=400, content={"error": "JSON invalide"})
+
+    cleaned, err = qualifier.sanitize_jarvis_payload(payload)
+    if err or not cleaned:
+        return JSONResponse(status_code=400, content={"error": err or "Payload invalide"})
+
+    _sync_storage()
+    symbol = _symbole_canonique(cleaned["symbol"])
+    cleaned["symbol"] = symbol
+    _reprendre_position_sous_alias(payload.get("symbol", "").upper(), symbol)
+
+    pos = open_positions.get(symbol)
+    m_state = market_state.get(symbol)
+    if pos is None and m_state is None:
+        return JSONResponse(status_code=404, content={"error": f"Aucune opportunité connue pour {symbol}"})
+
+    req_trade_id = cleaned.get("trade_id")
+    active_trade_id = (pos or {}).get("trade_id") or (m_state or {}).get("trade_id")
+    if req_trade_id and active_trade_id and req_trade_id != active_trade_id:
+        return JSONResponse(
+            status_code=409,
+            content={"error": "trade_id ne correspond pas à la position active", "active_trade_id": active_trade_id},
+        )
+
+    jarvis_fields = {
+        k: cleaned[k]
+        for k in ("jarvis_verdict", "jarvis_score", "jarvis_summary", "jarvis_tags", "jarvis_updated_at")
+        if cleaned.get(k) is not None and (k != "jarvis_tags" or cleaned[k])
+    }
+    if "jarvis_updated_at" not in jarvis_fields:
+        jarvis_fields["jarvis_updated_at"] = cleaned["jarvis_updated_at"]
+
+    failures_before = storage.STATUS["write_failures"]
+    if pos is not None:
+        pos.update(jarvis_fields)
+        _save_positions_to_disk(symbol)
+    if m_state is not None:
+        m_state.update(jarvis_fields)
+
+    # Met aussi à jour la dernière ligne d'entrée correspondante en mémoire du journal
+    for r in reversed(journal_log):
+        if r.get("symbol") == symbol and r.get("kind") == "entry":
+            if not req_trade_id or not r.get("trade_id") or r.get("trade_id") == req_trade_id:
+                r.update(jarvis_fields)
+                break
+
+    persisted = storage.STATUS["write_failures"] == failures_before
+    if not persisted:
+        _note_unsaved()
+
+    ref_obj = pos or m_state or {}
+    qual_msg = {
+        "type": "qualification",
+        "symbol": symbol,
+        "trade_id": active_trade_id or req_trade_id,
+        **_extract_qualification(ref_obj),
+    }
+    print(f"🤖 [{symbol}] Qualification Jarvis reçue : {qual_msg.get('jarvis_verdict')} (score={qual_msg.get('jarvis_score')})")
+    await manager.broadcast(json.dumps(qual_msg))
+    await manager.broadcast(_positions_message())
+    await manager.broadcast(_storage_message())
+    return {
+        "status": "success",
+        "symbol": symbol,
+        "persisted": persisted,
+        "qualification": qual_msg,
+    }
+
 @app.post("/webhook")
 async def receive_webhook(request: Request):
     try:
