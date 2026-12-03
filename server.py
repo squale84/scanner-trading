@@ -197,6 +197,23 @@ SYMBOLES_ALIAS = {"SOLU": "SOLUSD"}
 def _symbole_canonique(symbole):
     return SYMBOLES_ALIAS.get(symbole, symbole)
 
+# Plusieurs stratégies peuvent suivre le même actif en parallèle (Radar, MACD…). Sans champ « strategy » dans l'alerte
+# (tous les Radar existants), la stratégie est « RADAR » et rien ne change : même clé, même carte, mêmes statistiques.
+STRATEGIE_DEFAUT = "RADAR"
+
+def _strategie_propre(v):
+    """Nom de stratégie nettoyé (A-Z, 0-9, _ ; 24 caractères max). Vide ou absent : « RADAR »."""
+    s = re.sub(r"[^A-Z0-9_]", "_", str(v or "").strip().upper())[:24]
+    return s or STRATEGIE_DEFAUT
+
+def _config_propre(v):
+    """Réglages utilisés par l'indicateur, en texte libre court (ex. « MANUEL L+S Z0:OFF SL1.5 TP2.0 »)."""
+    return re.sub(r"[^A-Za-z0-9 ._:/+-]", "", str(v or "")).strip()[:80]
+
+def _cle_position(symbole, strategie):
+    """Clé de la position ouverte : le symbole seul pour le Radar, « SYMBOLE|STRATEGIE » pour les autres."""
+    return symbole if strategie == STRATEGIE_DEFAUT else f"{symbole}|{strategie}"
+
 def _reprendre_position_sous_alias(ancien, nouveau):
     """Un trade ouvert avant l'alias reste sous l'ancien nom : on le renomme pour que ses mises à jour et sa clôture le retrouvent."""
     if ancien == nouveau or ancien not in open_positions or nouveau in open_positions:
@@ -328,6 +345,8 @@ def _new_position(symbol, status, data, now, recovered=False):
         "opened_at": None if recovered else now,
         "last_update": now,
         "recovered": recovered,
+        "strategy": data.get("strategy") or STRATEGIE_DEFAUT,
+        "config": data.get("config", ""),
         "version": data.get("version"),
         "trade_id": data.get("trade_id"),
         "pd_zone": data.get("pd_zone", "--"),
@@ -361,27 +380,29 @@ def _record_journal_event(symbol, status, direction, data):
     if status in ("STANDBY", "INFO"):
         return []
     now = datetime.utcnow().isoformat()
+    strategie = data.get("strategy") or STRATEGIE_DEFAUT
+    cle = _cle_position(symbol, strategie)
 
     if status == "PRICE_UPDATE":
-        pos = open_positions.get(symbol)
+        pos = open_positions.get(cle)
         if pos is None:
             # Entrée manquée (serveur redémarré, alerte créée en cours de position…) : le payload
             # R5 contient les niveaux, on reconstruit la position sans inventer de ligne d'entrée.
             if direction not in ("BUY", "SELL") or not _levels_valid(data):
                 return []
             pos = _new_position(symbol, "--", data, now, recovered=True)
-            open_positions[symbol] = pos
+            open_positions[cle] = pos
         pos["last_price"] = data.get("current_price", pos.get("last_price"))
         pos["last_update"] = now
         r_now = _r_at_price(pos, pos["last_price"])
         if r_now is not None:
             pos["best_r"] = max(pos.get("best_r") or 0.0, r_now)
-        _save_positions_to_disk(symbol)
+        _save_positions_to_disk(cle)
         return []
 
     added = []
     if status in ("TP_HIT", "SL_HIT", "EXPIRED", "BE_HIT"):
-        pos = open_positions.pop(symbol, None)
+        pos = open_positions.pop(cle, None)
         trade_id = data.get("trade_id")
         if pos is None:
             # 1. Vérification anti-doublon si la sortie a déjà été enregistrée
@@ -393,7 +414,7 @@ def _record_journal_event(symbol, status, direction, data):
                 if already_exited:
                     return []
             else:
-                last = next((r for r in reversed(journal_log) if r.get("symbol") == symbol), None)
+                last = next((r for r in reversed(journal_log) if r.get("symbol") == symbol and (r.get("strategy") or STRATEGIE_DEFAUT) == strategie), None)
                 if last is not None and last.get("kind") == "exit":
                     return []  # sortie déjà enregistrée, aucune position ouverte : doublon
 
@@ -401,7 +422,7 @@ def _record_journal_event(symbol, status, direction, data):
             # correspondant au même trade_id (s'il est non vide) ou au même symbol
             candidate_entry = None
             for r in reversed(journal_log):
-                if r.get("symbol") == symbol and r.get("kind") == "entry":
+                if r.get("symbol") == symbol and r.get("kind") == "entry" and (r.get("strategy") or STRATEGIE_DEFAUT) == strategie:
                     if trade_id and r.get("trade_id"):
                         if r.get("trade_id") == trade_id:
                             candidate_entry = r
@@ -460,6 +481,8 @@ def _record_journal_event(symbol, status, direction, data):
                         "opened_at": None,
                         "last_update": now,
                         "recovered": True,
+                        "strategy": data.get("strategy") or STRATEGIE_DEFAUT,
+                        "config": data.get("config", ""),
                         "version": data.get("version"),
                         "trade_id": trade_id,
                         "pd_zone": data.get("pd_zone", "--"),
@@ -474,12 +497,12 @@ def _record_journal_event(symbol, status, direction, data):
                         **_extract_qualification(data),
                     }
         else:
-            _save_positions_to_disk(symbol)
+            _save_positions_to_disk(cle)
         row = _exit_row(symbol, status, pos, data, now)
         _append_journal(row)
         added.append(row)
     elif direction in ("BUY", "SELL"):
-        pos = open_positions.get(symbol)
+        pos = open_positions.get(cle)
         if pos is not None and _same_levels(pos, data):
             return []  # même entrée renvoyée deux fois (retry webhook) : pas de doublon
         if pos is not None:
@@ -488,15 +511,17 @@ def _record_journal_event(symbol, status, direction, data):
             row = _exit_row(symbol, "REPLACED", pos, {"current_price": pos.get("last_price")}, now)
             _append_journal(row)
             added.append(row)
-        open_positions[symbol] = _new_position(symbol, status, data, now)
-        _save_positions_to_disk(symbol)
+        open_positions[cle] = _new_position(symbol, status, data, now)
+        _save_positions_to_disk(cle)
         row = {
             "kind": "entry",
             "time": now,
             "symbol": symbol,
+            "strategy": strategie,
+            "config": data.get("config", ""),
             "direction": direction,
             "status": status,
-            "session": open_positions[symbol]["session"],
+            "session": open_positions[cle]["session"],
             "quality": data.get("quality", "--"),
             "grade": data.get("grade", "--"),
             "rr": data.get("rr", "0.0"),
@@ -513,8 +538,8 @@ def _record_journal_event(symbol, status, direction, data):
             "tf": _tf_propre(data.get("tf")),
             "auto_filtered": data.get("auto_filtered", False),
             "auto_reason": data.get("auto_reason"),
-            "targets": open_positions[symbol]["targets"],
-            **_extract_qualification(open_positions[symbol]),
+            "targets": open_positions[cle]["targets"],
+            **_extract_qualification(open_positions[cle]),
         }
         _append_journal(row)
         added.append(row)
@@ -525,6 +550,8 @@ def _exit_row(symbol, status, pos, data, now):
         "kind": "exit",
         "time": now,
         "symbol": symbol,
+        "strategy": (pos.get("strategy") if pos else None) or data.get("strategy") or STRATEGIE_DEFAUT,
+        "config": (pos.get("config") if pos else None) or data.get("config", ""),
         "direction": pos.get("direction") if pos else data.get("direction"),
         "status": status,
         "entry_status": pos.get("status") if pos else None,
@@ -564,6 +591,8 @@ def _compute_autotune_rules():
     for r in journal_log:
         if r.get("kind") != "exit":
             continue
+        if (r.get("strategy") or STRATEGIE_DEFAUT) != STRATEGIE_DEFAUT:
+            continue  # l'auto-tuner ne juge que le Radar
         r_mult = r.get("r_multiple")
         if r_mult is None or r.get("status") == "REPLACED":
             continue
@@ -1051,7 +1080,7 @@ def _seed_market_state():
     for sym, pos in open_positions.items():
         if sym not in market_state:
             market_state[sym] = {**{k: pos.get(k) for k in base_keys},
-                                 "status": "PRICE_UPDATE", "current_price": pos.get("last_price")}
+                                 "symbol": sym, "status": "PRICE_UPDATE", "current_price": pos.get("last_price")}
 
 def _positions_message():
     return json.dumps({"type": "positions", "positions": open_positions, "version": positions_version})
@@ -1076,7 +1105,8 @@ def _rebuild_closed_cards():
     Reset de l'actif et sans position ouverte ni état plus récent déjà en mémoire."""
     last_exit = {}
     for row in journal_log:
-        if row.get("kind") == "exit" and row.get("status") in ("TP_HIT", "SL_HIT", "EXPIRED"):
+        if row.get("kind") == "exit" and row.get("status") in ("TP_HIT", "SL_HIT", "EXPIRED") \
+                and (row.get("strategy") or STRATEGIE_DEFAUT) == STRATEGIE_DEFAUT:
             last_exit[row.get("symbol")] = row
     for sym, row in last_exit.items():
         if sym in market_state or sym in open_positions:
@@ -1410,7 +1440,7 @@ async def qualify_opportunity(request: Request):
 
     # Met aussi à jour la dernière ligne d'entrée correspondante en mémoire du journal
     for r in reversed(journal_log):
-        if r.get("symbol") == symbol and r.get("kind") == "entry":
+        if r.get("symbol") == symbol and r.get("kind") == "entry" and (r.get("strategy") or STRATEGIE_DEFAUT) == STRATEGIE_DEFAUT:
             if not req_trade_id or not r.get("trade_id") or r.get("trade_id") == req_trade_id:
                 r.update(jarvis_fields)
                 break
@@ -1456,6 +1486,10 @@ async def receive_webhook(request: Request):
     data["symbol"] = symbol
     status = data.get("status", "INFO")
     direction = data.get("direction", "NONE")
+    strategie = _strategie_propre(data.get("strategy"))
+    data["strategy"] = strategie
+    data["config"] = _config_propre(data.get("config"))
+    cle = _cle_position(symbol, strategie)
     _reprendre_position_sous_alias(symbol_recu, symbol)
 
     if status == "EVENT":
@@ -1473,7 +1507,7 @@ async def receive_webhook(request: Request):
         return {"status": "ok", "event": event["event"], "duplicate": doublon}
 
     # Moteur d'Auto-Correction & Scoring de Confluence ICT si nouveau trade d'entrée
-    if direction in ("BUY", "SELL"):
+    if direction in ("BUY", "SELL") and strategie == STRATEGIE_DEFAUT:
         tuning = _compute_autotune_rules()
         current_sess = _session_label_now()
         cand_key = (symbol, status, current_sess, data.get("pd_zone", "--"))
@@ -1498,25 +1532,32 @@ async def receive_webhook(request: Request):
         )
         data.update(qual_info)
         print(f"🎯 [{symbol}] Confluence : {qual_info['confluence_score']}/100 ({qual_info['confluence_verdict']})")
-    elif status == "PRICE_UPDATE" and symbol in open_positions:
+    elif direction in ("BUY", "SELL"):
+        # Autre stratégie que le Radar : le score de confluence et l'auto-tuner sont calibrés sur le Radar, on ne les applique pas.
+        data["auto_filtered"] = False
+        data["auto_reason"] = None
+    elif status == "PRICE_UPDATE" and cle in open_positions:
         # Conserve la qualification et le statut auto-tuner de la position ouverte dans market_state
-        pos_ref = open_positions[symbol]
+        pos_ref = open_positions[cle]
         for k in ("auto_filtered", "auto_reason", *QUALIFICATION_FIELDS):
             if k not in data and k in pos_ref:
                 data[k] = pos_ref.get(k)
 
-    print(f"⚡ [{symbol}] {status} | Dir: {direction} | Entree: {data.get('entry_price')} | SL: {data.get('sl_price')} | TP: {data.get('tp_price')}")
+    print(f"⚡ [{cle}] {status} | Dir: {direction} | Entree: {data.get('entry_price')} | SL: {data.get('sl_price')} | TP: {data.get('tp_price')}")
 
     # Aucune attente (await) entre ce relevé et la fin des écritures : le compteur d'échecs ne peut
     # pas être modifié par une autre requête entre-temps.
     failures_before = storage.STATUS["write_failures"]
     added_rows = _record_journal_event(symbol, status, direction, data)
-    last_alerts[symbol] = {"time": datetime.utcnow().isoformat(), "status": status}
-    _save_last_alerts(symbol)
+    last_alerts[cle] = {"time": datetime.utcnow().isoformat(), "status": status}
+    _save_last_alerts(cle)
     persisted = storage.STATUS["write_failures"] == failures_before
     if not persisted:
         _note_unsaved()
-    market_state[symbol] = data
+    # Autre stratégie : l'état et la diffusion portent la clé « SYMBOLE|STRATEGIE », qui n'a pas de carte : la carte du Radar ne bouge pas.
+    if cle != symbol:
+        data = {**data, "symbol": cle}
+    market_state[cle] = data
     await manager.broadcast(json.dumps(data))
     # Le journal et les jauges du front sont pilotés par l'état serveur (source unique) :
     # mêmes données en direct qu'après un F5, et les doublons filtrés ici n'apparaissent nulle part.
