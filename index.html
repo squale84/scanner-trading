@@ -2609,6 +2609,8 @@
             <div class="pos-card ${dirCls}">
                 <div class="pos-head">
                     <span class="pos-sym">${pos.symbol}</span>
+                    ${/^[A-Z]{1,2}[0-9]{1,3}$/.test(String(pos.tf || '')) ? `<span class="tag-chip">${pos.tf}</span>` : ''}
+                    ${pos.strategy && pos.strategy !== 'RADAR' ? `<span class="tag-chip">${String(pos.strategy).replace(/[^A-Z0-9_]/g, '')}</span>` : ''}
                     <span class="pos-dir ${dirCls}">${dirLabel(pos.direction) || pos.direction}</span>
                     <span>${setupIctLabel(pos.status)}</span>
                     ${pos.quality && pos.quality !== '--' ? `<span class="tag-chip ${qualityClass(pos.quality)}">${pos.quality}</span>` : ''}
