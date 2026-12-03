@@ -3807,6 +3807,72 @@
         }, 7000);
     }
 
+    /* ===================== ALERTES D'AUTRES STRATÉGIES (ex. MACD) ===================== */
+    // Le serveur diffuse ces alertes sous la clé « SYMBOLE|STRATEGIE » : elles n'ont pas de carte Radar.
+    // Elles ne touchent jamais aux cartes ni au journal du tableau de bord ; elles produisent un toast et une
+    // annonce vocale qui nomment la stratégie. Les positions ouvertes restent listées via l'état serveur.
+    const STRATEGY_LABELS = { MACD_RSI_MA200: 'MACD' };
+    const strategyEntries = {};
+    function strategyLabel(strategy) {
+        const k = String(strategy || '').replace(/[^A-Z0-9_]/g, '');
+        return STRATEGY_LABELS[k] || k;
+    }
+    function processStrategyAlert(data, opts = {}) {
+        const silent = !!opts.silent;
+        const key = String(data.symbol || '');
+        const sym = key.split('|')[0];
+        const label = strategyLabel(data.strategy);
+        const status = data.status;
+        if (!sym || !status || status === 'PRICE_UPDATE') return;   // les prix passent par l'état serveur (liste des positions)
+        const isExit = ['TP_HIT', 'SL_HIT', 'EXPIRED', 'BE_HIT'].includes(status);
+        const spokenName = (SPOKEN_NAMES[sym] || sym) + ' stratégie ' + label;
+        if (!isExit) {
+            if (data.direction !== 'BUY' && data.direction !== 'SELL') return;
+            strategyEntries[key] = data;
+            if (silent || alerteEnDouble(`SE|${key}|${data.trade_id || ''}|${status}|${data.direction}|${data.entry_price}`)) return;
+            triggerNotification(spokenName, data.direction, status, data);
+            pushStrategyToast(sym, label, data, 'entry', null);
+        } else {
+            const ref = strategyEntries[key] || null;
+            delete strategyEntries[key];
+            if (silent || alerteEnDouble(`SX|${key}|${data.trade_id || ''}|${status}`)) return;
+            const r = ref ? computeRMultiple(ref, data) : null;
+            triggerNotification(spokenName, null, status, ref ? { entryDir: ref.direction, r: r } : undefined);
+            pushStrategyToast(sym, label, data, 'exit', { ref: ref, r: r });
+        }
+    }
+    function pushStrategyToast(sym, label, data, kind, extra) {
+        const stack = document.getElementById('toast-stack');
+        if (!stack) return;
+        const toast = document.createElement('div');
+        let cls = 'toast';
+        let msg = '';
+        if (kind === 'entry') {
+            cls += data.direction === 'BUY' ? ' buy' : ' sell';
+            msg = `${escHtml(label)} — ${escHtml(dirLabel(data.direction))}`;
+            if (data.tf) msg += ` · ${escHtml(String(data.tf).replace(/[^A-Z0-9]/g, ''))}`;
+        } else {
+            cls += data.status === 'TP_HIT' ? ' tp' : ' sl';
+            msg = data.status === 'TP_HIT' ? 'Take Profit atteint' : (data.status === 'SL_HIT' ? 'Stop Loss touché' : (data.status === 'BE_HIT' ? 'Break-even touché' : 'Position expirée'));
+            msg = `${escHtml(label)} — ${msg}`;
+            if (extra && extra.ref) msg += ` · ${escHtml(dirLabel(extra.ref.direction))}`;
+            if (extra && typeof extra.r === 'number' && isFinite(extra.r)) msg += ` · ${extra.r >= 0 ? '+' : ''}${extra.r.toFixed(2)} R`;
+        }
+        toast.className = cls;
+        toast.innerHTML = `
+            <div class="toast-top"><span class="toast-sym">${escHtml(sym)} · ${escHtml(label)}</span><span class="toast-time">${formatTime()}</span></div>
+            <div class="toast-msg">${msg}</div>
+        `;
+        if (document.getElementById('card-' + sym)) {
+            toast.onclick = () => openChartModal(sym);
+        }
+        stack.appendChild(toast);
+        setTimeout(() => {
+            toast.classList.add('closing');
+            setTimeout(() => toast.remove(), 250);
+        }, 7000);
+    }
+
     /* ===================== CARD VISUAL RESET (STANDBY) ===================== */
     function resetCardVisual(sym, data) {
         const card = document.getElementById("card-" + sym);
@@ -5140,6 +5206,7 @@
                 if (data.type === "qualification") { applyQualificationMessage(data); return; }
                 if (data.type === "event") { if (!isSyncing) pushMarketEventToast(data); return; }   // jamais vers processData : ce n'est pas un trade, la carte ne bouge pas
                 if (data.type !== undefined) return; // Ignore proprement tout nouveau type de message inconnu sans toucher aux cartes
+                if (data.strategy && data.strategy !== "RADAR") { processStrategyAlert(data, { silent: isSyncing }); return; }   // autre stratégie (MACD…) : jamais vers processData
                 processData(data, { silent: isSyncing });
             } catch (e) {
                 console.error("Erreur JSON:", e);
