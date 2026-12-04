@@ -2582,7 +2582,7 @@
             const a = lastAlerts[sym];
             if (!a || !a.time) { el.textContent = 'aucune reçue'; el.title = "Aucune alerte reçue par le serveur pour cet actif depuis l'activation du suivi."; return; }
             const d = new Date(a.time + 'Z');
-            const what = a.status === 'PRICE_UPDATE' ? 'mise à jour du prix' : (a.status || '');
+            const what = a.status === 'PRICE_UPDATE' ? 'mise à jour du prix' : (a.status === 'EVENT' ? 'événement' + (a.label ? ' : ' + a.label : '') : (a.status || ''));
             el.textContent = `${relativeTime(d)} · ${what}`;
             el.title = d.toLocaleString('fr-FR');
         });

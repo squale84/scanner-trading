@@ -24,9 +24,13 @@ def main():
     avant_journal = len(getattr(server, "journal_log", []))
     avant_pos = json.dumps(server.open_positions, sort_keys=True)
     server.market_events.clear()
+    server.last_alerts.pop("GOLD", None)
 
     r = client.post("/webhook", json=evenement())
     assert r.status_code == 200 and r.json()["duplicate"] is False, r.text
+    # la carte voit l'alerte comme vivante : « Dernière alerte » = cet événement, libellé fixé côté serveur
+    assert server.last_alerts["GOLD"]["status"] == "EVENT" and server.last_alerts["GOLD"]["label"] == "Haut Londres"
+    heure_evenement = server.last_alerts["GOLD"]["time"]
     # doublon (même actif, même événement, même bougie) : accepté mais non rejoué
     assert client.post("/webhook", json=evenement()).json()["duplicate"] is True
     # même événement sur une autre bougie : nouvel événement
@@ -47,12 +51,15 @@ def main():
                     evenement(level="nan"), evenement(symbol="GOLD; rm -rf"), evenement(event="FVG_BULL_REVERSAL", level=None)):
         assert client.post("/webhook", json=mauvais).status_code == 400, mauvais
     assert len(client.get("/api/events").json()) == 3
+    # un événement rejeté ne change pas la « Dernière alerte »
+    assert server.last_alerts["GOLD"]["label"] == "FVG baissière de retournement" and server.last_alerts["GOLD"]["time"] >= heure_evenement
+    assert "GOLD; rm -rf" not in server.last_alerts
 
     # aucun effet sur le journal ni sur les positions
     assert len(getattr(server, "journal_log", [])) == avant_journal
     assert json.dumps(server.open_positions, sort_keys=True) == avant_pos
     assert "GOLD" not in server.market_state or server.market_state["GOLD"].get("status") != "EVENT"
-    print("OK : 8 contrôles d'événements de marché")
+    print("OK : 11 contrôles d'événements de marché")
 
 
 if __name__ == "__main__":

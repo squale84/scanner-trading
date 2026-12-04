@@ -1716,6 +1716,11 @@ async def receive_webhook(request: Request):
             market_events_version += 1
             print(f"📡 [{symbol}] Événement de marché : {event['label']} ({event['kind']})")
             await manager.broadcast(json.dumps(event))
+        # « Dernière alerte » de la carte : un événement prouve aussi que l'alerte TradingView de l'actif fonctionne,
+        # même sans setup de trade (sinon la carte affiche « il y a 25 j » alors que l'alerte tourne).
+        last_alerts[event["symbol"]] = {"time": datetime.utcnow().isoformat(), "status": "EVENT", "label": event["label"]}
+        _save_last_alerts(event["symbol"])
+        await manager.broadcast(_last_alerts_message())
         return {"status": "ok", "event": event["event"], "duplicate": doublon}
 
     # Moteur d'Auto-Correction & Scoring de Confluence ICT si nouveau trade d'entrée
