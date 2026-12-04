@@ -3937,6 +3937,8 @@
         const dir = e.direction || (x && x.direction);
         const dirColor = dir === "BUY" ? "var(--accent-green)" : (dir === "SELL" ? "var(--accent-red)" : "var(--text-muted)");
         const quality = e.quality || (x && x.quality);
+        const tfRaw = String(e.tf || (x && x.tf) || '').toUpperCase();
+        const tfOk = /^[A-Z]{1,2}[0-9]{1,3}$/.test(tfRaw) ? tfRaw : '';   // « M5 », « H1 »… ; anciennes alertes sans tf : rien (jamais deviné)
         const test = (e._local || (x && x._local)) ? ' <span class="tag-chip">TEST</span>' : '';
         let closeCell, motif, result;
         if (x) {
@@ -3958,7 +3960,7 @@
             ${closeCell}
             <td style="font-weight: 700; color: #fff;">${e.symbol}${test}</td>
             <td><span class="tag-chip"${e.config ? ` title="${escHtml(e.config)}"` : ''}>${escHtml(strategyShort(rowStrategy(e)))}</span></td>
-            <td style="color: ${dirColor}; font-weight: 700; white-space: nowrap;">${dirLabel(dir) || dir || '--'}</td>
+            <td style="color: ${dirColor}; font-weight: 700; white-space: nowrap;">${dirLabel(dir) || dir || '--'}${tfOk ? ' · ' + tfOk : ''}</td>
             <td style="color: #cbd5e1;">${setupIctLabel(e.status)}</td>
             ${sessionCellHtml(e.session || (x && x.session_at_entry))}
             <td>${quality && quality !== '--' ? `<span class="tag-chip ${qualityClass(quality)}">${quality}</span>` : '--'}</td>
