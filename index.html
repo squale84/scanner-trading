@@ -2601,9 +2601,10 @@
         simple.style.display = html ? 'none' : '';
         if (pos) {
             setCardProgressVisible(sym, true);
-            // Trade clôturé rechargé depuis le journal : la carte affiche aussi ses niveaux (au lieu de « -- »).
+            // Trade clôturé : la carte affiche les niveaux de CE trade (le même que la jauge), toujours réécrits.
+            // Au chargement, le journal est relu du plus ancien au plus récent : n'écrire que sur « -- » figeait le premier trade.
             if (pos.closed) {
-                const setTxt = (id, v) => { const el = document.getElementById(id + sym); if (el && el.textContent === '--') el.textContent = formatDisplay(v); };
+                const setTxt = (id, v) => { const el = document.getElementById(id + sym); if (el) el.textContent = formatDisplay(v); };
                 setTxt('entry-', pos.entry_price); setTxt('sl-', pos.sl_price); setTxt('tp-', pos.tp_price);
             }
             // Le pourcentage affiché suit toujours la même position que la jauge (source unique).
