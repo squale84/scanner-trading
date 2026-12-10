@@ -29,7 +29,7 @@ h1{font-size:clamp(28px,4.2vw,46px);letter-spacing:-.043em;font-weight:740;line-
 #echoes{position:absolute;inset:0;pointer-events:none}.echo{pointer-events:auto;position:absolute;z-index:2;display:grid;place-items:center;background:transparent;border:0;border-radius:50%;transform:translate(-50%,-50%);width:29px;height:29px;color:var(--c);padding:0;opacity:var(--fade,1)}
 .echo::before{content:'';width:10px;height:10px;border:2px solid currentColor;border-radius:50%;box-shadow:0 0 13px currentColor;display:block}.echo.buy::before,.echo.sell::before{background:currentColor}.echo.selected{z-index:3;opacity:1}.echo.selected::after{content:'';position:absolute;inset:1px;border:1px solid currentColor;border-radius:50%;opacity:.6}
 .echo .echo-label{position:absolute;left:25px;top:3px;white-space:nowrap;color:currentColor;font:700 10px var(--mono);padding:2px 3px;background:#0a1a23e6;border-radius:3px;pointer-events:none}.echo.right .echo-label{right:25px;left:auto}
-.radar-mid{position:absolute;width:6px;height:6px;border-radius:50%;background:#90c9cb;left:50%;top:50%;transform:translate(-50%,-50%);box-shadow:0 0 12px #63d1cd;pointer-events:none}.legend{display:flex;justify-content:center;flex-wrap:wrap;gap:7px 13px;padding:8px 10px 12px;color:var(--muted);font-size:11px}.legend i{font-style:normal;color:var(--aqua)}.legend .sell{color:var(--amber)}.legend .observe{color:var(--blue)}
+.radar-mid{position:absolute;width:6px;height:6px;border-radius:50%;background:#90c9cb;left:50%;top:50%;transform:translate(-50%,-50%);box-shadow:0 0 12px #63d1cd;pointer-events:none}.legend{display:flex;justify-content:center;flex-wrap:wrap;gap:7px 13px;padding:8px 10px 12px;color:var(--muted);font-size:11px}.legend i{font-style:normal;color:var(--aqua)}.legend .sell{color:#ff829b}.legend .observe{color:#f9c66c}.legend .buy{color:#67f1a0}
 .rail{display:grid;gap:13px}.detail{padding:16px;min-height:207px}.detail h3{font-size:30px;font-weight:760;letter-spacing:-.035em;line-height:1.08;margin:5px 0}.status{border:1px solid #345764;border-radius:6px;padding:3px 6px;font:700 10px var(--mono);color:var(--blue);display:inline-block;margin:4px 0 7px}.status.buy{color:var(--aqua)}.status.sell{color:var(--amber)}.detail-desc{font-size:13px;color:var(--muted);min-height:30px}
 .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:12px 0 0}.stats div{min-width:0;background:#0b2330;border:1px solid #203e50;border-radius:8px;padding:7px}.stats dt{font-size:10px;color:var(--muted);text-transform:uppercase}.stats dd{margin:1px 0 0;font:700 12px var(--mono);overflow-wrap:anywhere}
 .stream{display:grid;padding:3px 10px 9px}.row{display:grid;grid-template-columns:10px minmax(0,1fr) max-content;gap:8px;align-items:center;border:1px solid transparent;border-bottom-color:#1d3542;background:none;text-align:left;border-radius:5px;min-height:48px;padding:6px;min-width:0}
@@ -116,7 +116,7 @@ h1{font-size:clamp(28px,4.2vw,46px);letter-spacing:-.043em;font-weight:740;line-
 <div class="radar-mid" aria-hidden="true"></div><div id="echoes"></div>
 </div>
 </div>
-<div class="legend"><span><i>●</i> Achat signalé</span><span><i class="sell">●</i> Vente signalée</span><span><i class="observe">○</i> Observation</span><span><i class="expired">●</i> Expiré</span><span>Distance = ancienneté</span></div>
+<div class="legend"><span><i class="observe">○</i> À surveiller : FVG récent</span><span><i class="buy">●</i> Achat signalé</span><span><i class="sell">●</i> Vente signalée</span><span>Sorties dans le Journal</span></div>
 </section>
 <div class="rail">
 <section class="panel" aria-labelledby="detail-title">
@@ -139,7 +139,7 @@ h1{font-size:clamp(28px,4.2vw,46px);letter-spacing:-.043em;font-weight:740;line-
 'use strict';
 const names={forex:'Forex',index:'Indices',crypto:'Crypto',commodity:'Matières premières',other:'Autres'};
 const bearing={forex:-90,index:0,crypto:90,commodity:180,other:-138};
-const hues={closed:'#e3c88f',expired:'#ff8195',buy:'#67f1d4',sell:'#f6c67b',observe:'#91bfff'};
+const hues={closed:'#e3c88f',expired:'#ff8195',buy:'#67f1a0',sell:'#ff829b',observe:'#f9c66c'};
 const id = s => document.getElementById(s);
 const compactLayout=new URLSearchParams(location.search).get('layout')==='scanner';
 if(compactLayout)document.body.classList.add('scanner-layout');
@@ -161,10 +161,19 @@ let beam=0,lastFrame=null;
 const pulseAnimations=new WeakMap();
 let signals=[],pick=null;
 const statusOf = s => s.closed ? (s.expired?'Signal expiré':'Sortie enregistrée') :
- s.kind==='buy'?'Achat signalé':s.kind==='sell'?'Vente signalée':'Observation · pas d’entrée';
+ s.kind==='buy'?'Achat signalé':s.kind==='sell'?'Vente signalée':'À surveiller · pas d’entrée';
 const matches = e => (filter==='all'||e.market===filter)&&(sourceFilter==='all'||e.source===sourceFilter)&&
  (tfFilter==='all'||e.tf===tfFilter)&&(profileFilter==='all'||(e.profile||'')===profileFilter);
-const live = () => signals.filter(matches).slice(0,12);
+const WATCH_TTL_MS = 15 * 60 * 1000;
+// Seuls les FVG de retournement sont affichés comme repères à surveiller, sans signal d'entrée.
+const isWatch = e => e.event==='observation' && /^m:FVG_(?:BULL|BEAR)_REVERSAL:/.test(e.uid);
+function live(now = Date.now()){
+ const candidates = signals.filter(e=>matches(e) && !e.closed && !e.expired &&
+  (e.event==='entry' || (isWatch(e) && e.created<=now && now-e.created<WATCH_TTL_MS)));
+ const entries = candidates.filter(e=>e.event==='entry');
+ const entryRoutes=new Set(entries.map(echoKey));
+ return [...entries, ...candidates.filter(e=>isWatch(e)&&!entryRoutes.has(echoKey(e)))].slice(0,12);
+}
 function element(tag,text,cls){
  const n=document.createElement(tag); if(text!==undefined)n.textContent=text; if(cls)n.className=cls; return n;
 }
@@ -250,7 +259,9 @@ function draw(){
   dot.onclick=()=>choose(e.id,'echo');dots.push(dot);
   const row=element('button',undefined,'row');row.type='button';row.dataset.row=String(e.id);
   row.style.setProperty('--c',hues[e.expired?'expired':e.closed?'closed':e.kind]);row.setAttribute('aria-pressed',String(e.id===pick));
-  const lead=element('span');lead.append(element('strong',e.symbol+' · '+shortSource(e)+' · '+(e.tf||'UT non transmise')),element('span',profileName(e),'signal-profile'),element('small',e.expired?'Écho expiré':e.title));
+  const lead=element('span');lead.append(element('strong',e.symbol+' · '+shortSource(e)+' · '+(e.tf||'UT non transmise')));
+   if(e.profileLabel)lead.append(element('span',e.profileLabel,'signal-profile'));
+   lead.append(element('small',statusOf(e)+' · '+e.title));
   row.append(element('i'),lead,element('time',timelabel(e)));row.onclick=()=>choose(e.id,'row');rows.push(row)
  });
  id('echoes').replaceChildren(...dots);
@@ -369,15 +380,16 @@ function ingest(p,{silent=false}={}){
   activeTrades.delete(key);
   remember({...e,note:e.title+' · rattaché à l’entrée '+timelabel(previous)+'.'});
   // Une sortie tardive ne remplace jamais l’écho d’une autre position du même indicateur.
-  signals=signals.map(s=>s.id!==previous.id?s:{...s,closed:true,expired:e.event==='expired',title:e.title,
-    note:e.note||e.title,created:e.created});
+  signals=signals.filter(s=>s.id!==previous.id && !(isWatch(s)&&echoKey(s)===echoKey(previous)&&s.created<=e.created));
   if(!snapshotLoading)draw();return true
  }
  const next={...e,id:++serial};
  if(e.event==='entry'&&next.trade)activeTrades.set(tradeKey(next),next);
  remember(next);
- // Chaque actif conserve un dernier écho différent pour chacun de ses indicateurs.
- signals=[next,...signals.filter(s=>echoKey(s)!==echoKey(next))].slice(0,220);
+ // Les autres observations restent dans l’historique ; aucune ne supplante une entrée.
+ if(next.event==='entry'||isWatch(next)){
+  signals=[next,...signals.filter(s=>!(isWatch(s)&&echoKey(s)===echoKey(next)))].slice(0,220);
+ }
  if(matches(next)&&!silent)pick=next.id;
  if(!snapshotLoading)draw();
  if(e.event==='entry'&&!silent){
@@ -426,6 +438,7 @@ size.observe(document.querySelector('main'));
 setInterval(()=>{
  // Déplace les échos sans reconstruire les boutons et sans interrompre le clavier.
  const all=live();
+ if(id('echoes').children.length!==all.length || [...id('echoes').children].some(button=>!all.some(e=>e.id===Number(button.dataset.echo)))) {draw();return}
  for(const button of id('echoes').children){
   const e=all.find(s=>s.id===Number(button.dataset.echo));if(!e)continue;
   const p=position(e);button.style.left=p.x+'%';button.style.top=p.y+'%';button.style.setProperty('--fade',e.expired?.78:p.fade)
