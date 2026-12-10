@@ -3253,7 +3253,8 @@
                 (direction==='buy'?'Signal d’achat':'Signal de vente')+' journalisé.';
             if (base.source_id==='ict' && /^R\d+(?:\.\d+){1,2}$/.test(e.version || '')) comment+=' Version '+e.version+'.';
             rows.push({...base,trade_id:trade,event_id:'e:'+trade+':'+time,event:kind,direction,comment,
-                entry:sonarNum(e.entry_price),stop:sonarNum(e.sl_price),target:sonarNum(e.tp_price),time,order:time,
+                entry:sonarNum(e.entry_price),stop:sonarNum(e.sl_price),target:sonarNum(e.tp_price),
+                targets:(Array.isArray(e.targets)?e.targets:[]).slice(0,8).map(t=>sonarNum(t?.p)).filter(n=>n!==undefined),time,order:time,
                 canBeep:kind==='entry' && t.isOpen && !!e.trade_id && sonarLiveEntries.has(sonarKey(e))});
             if (!x || !Object.hasOwn(sonarExits,x.status)) continue;
             const close=sonarTime(x.time);

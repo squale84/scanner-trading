@@ -72,6 +72,17 @@ h1{font-size:clamp(28px,4.2vw,46px);letter-spacing:-.043em;font-weight:740;line-
 .scanner-layout .panel-head {padding:8px}
 .scanner-layout .secondary-filters {display:none}
 @media (max-width:560px){.scanner-layout .rail{max-height:315px}.scanner-layout .radar{width:min(100%,270px)}}
+/* Bulle de suivi de l’écho, dans la fenêtre du sonar. */
+.echo-bubble{box-sizing:border-box;width:min(480px,calc(100% - 24px));max-height:calc(100% - 24px);margin:auto;padding:0;overflow:auto;overscroll-behavior:contain;color:#e4f0f4;background:#0d202d;border:1px solid #47737c;border-radius:14px;box-shadow:0 12px 45px #000b}
+.echo-bubble::backdrop{background:#030b13b8}.bubble-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.bubble-head{position:sticky;top:0;z-index:1;display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:12px 14px;background:#102633;border-bottom:1px solid #28464f}
+.bubble-head h2{margin:2px 0 0;font-size:17px}
+.bubble-body{padding:10px 14px 14px}
+.bubble-status{font:700 12px var(--mono);letter-spacing:.02em;margin:0 0 8px}
+.bubble-status.observe{color:#f9c66c}.bubble-status.buy{color:#67f1a0}.bubble-status.sell{color:#ff829b}.bubble-status.closed{color:#d7b986}
+.bubble-body p,.bubble-list{font-size:12px;line-height:1.45;margin:6px 0;overflow-wrap:anywhere}
+.bubble-list{list-style:none;padding:0}.bubble-list li{display:grid;grid-template-columns:58px 1fr;gap:8px;padding:5px 0;border-bottom:1px solid #233d49}.bubble-list time{color:#a7c7d2;font:11px var(--mono);align-self:center}
+.bubble-body .stats{margin-top:8px}.bubble-body .stats dd{overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -135,6 +146,14 @@ h1{font-size:clamp(28px,4.2vw,46px);letter-spacing:-.043em;font-weight:740;line-
 </section>
 <div class="foot"><span>LECTURE SEULE · AUCUN ORDRE · AUCUNE ALERTE MODIFIÉE</span><span id="announce" role="status" aria-live="polite"></span></div>
 </main>
+<dialog id="echo-bubble" class="echo-bubble" aria-labelledby="echo-bubble-title">
+ <div class="bubble-head">
+  <div><p class="tagline">Suivi de l’écho</p><h2 id="echo-bubble-title"></h2></div>
+  <form method="dialog"><button class="button" type="submit" autofocus>Fermer</button></form>
+ </div>
+ <div id="echo-bubble-body" class="bubble-body"></div>
+ <span id="echo-bubble-annonce" class="bubble-sr" role="status" aria-live="polite"></span>
+</dialog>
 <script>
 'use strict';
 const names={forex:'Forex',index:'Indices',crypto:'Crypto',commodity:'Matières premières',other:'Autres'};
@@ -159,7 +178,7 @@ let history=[];
 const seen=new Set(), activeTrades=new Map();
 let beam=0,lastFrame=null;
 const pulseAnimations=new WeakMap();
-let signals=[],pick=null;
+let signals=[],pick=null,bubbleFocus=null,bubbleReturn='',bubbleSignature='';
 const statusOf = s => s.closed ? (s.expired?'Signal expiré':'Sortie enregistrée') :
  s.kind==='buy'?'Achat signalé':s.kind==='sell'?'Vente signalée':'À surveiller · pas d’entrée';
 const matches = e => (filter==='all'||e.market===filter)&&(sourceFilter==='all'||e.source===sourceFilter)&&
@@ -247,7 +266,7 @@ function draw(){
   const p=position(e,i);
   const dot=element('button',undefined,'echo '+(e.expired?'ephemeral':e.closed?'closed':e.kind)+(e.id===pick?' selected':'')+(p.x>53?' right':''));
   dot.type='button';dot.dataset.echo=String(e.id);dot.title=e.symbol+' · '+shortSource(e)+' · '+(e.tf||'UT ?')+' · '+profileName(e);dot.setAttribute('aria-label',dot.title+', '+statusOf(e));
-  dot.setAttribute('aria-pressed',String(e.id===pick));
+  dot.setAttribute('aria-pressed',String(e.id===pick));dot.setAttribute('aria-haspopup','dialog');
   dot.style.setProperty('--c',hues[e.expired?'expired':e.closed?'closed':e.kind]);dot.style.setProperty('--fade',e.expired?.78:p.fade);dot.style.left=p.x+'%';dot.style.top=p.y+'%';
   for(const k of ['swept','confirm']){
    const ring=element('i',undefined,'ping-ring '+k);ring.setAttribute('aria-hidden','true');dot.append(ring)
@@ -258,16 +277,98 @@ function draw(){
   if(e.id===pick||(!collocated&&i<5))dot.append(element('span',e.symbol+' '+shortSource(e)+(collocated?' '+(e.tf||'') : ''),'echo-label'));
   dot.onclick=()=>choose(e.id,'echo');dots.push(dot);
   const row=element('button',undefined,'row');row.type='button';row.dataset.row=String(e.id);
-  row.style.setProperty('--c',hues[e.expired?'expired':e.closed?'closed':e.kind]);row.setAttribute('aria-pressed',String(e.id===pick));
+  row.style.setProperty('--c',hues[e.expired?'expired':e.closed?'closed':e.kind]);row.setAttribute('aria-pressed',String(e.id===pick));row.setAttribute('aria-haspopup','dialog');
   const lead=element('span');lead.append(element('strong',e.symbol+' · '+shortSource(e)+' · '+(e.tf||'UT non transmise')));
    if(e.profileLabel)lead.append(element('span',e.profileLabel,'signal-profile'));
    lead.append(element('small',statusOf(e)+' · '+e.title));
   row.append(element('i'),lead,element('time',timelabel(e)));row.onclick=()=>choose(e.id,'row');rows.push(row)
  });
  id('echoes').replaceChildren(...dots);
- id('stream').replaceChildren(...(rows.length?rows:[element('p','Aucun écho dans ce filtre.','empty-list')]))
+ id('stream').replaceChildren(...(rows.length?rows:[element('p','Aucun écho dans ce filtre.','empty-list')]));
+ renderBubble();
 }
-function choose(next,control){pick=next;draw();document.querySelector('[data-'+control+'="'+next+'"]')?.focus({preventScroll:true})}
+const eventTime = new Intl.DateTimeFormat('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+const shortTime = new Intl.DateTimeFormat('fr-FR',{timeZone:'Europe/Paris',hour:'2-digit',minute:'2-digit'});
+function sameBubble(e,f){
+ return (f.event==='entry') ? e.trade && tradeKey(e)===tradeKey(f) : e.uid===f.uid&&echoKey(e)===echoKey(f);
+}
+function getBubbleData(f,now=Date.now()){
+ const matching=history.filter(e=>sameBubble(e,f));
+ const entry=f.event==='entry';
+ const origin=matching.find(e=>e.event===f.event)||f;
+ const terminal=entry?matching.find(e=>e.event==='closed'||e.event==='expired'):null;
+ const present=matching.some(e=>e.event===f.event);
+ const status=terminal?(terminal.event==='expired'?'Signal expiré':'Sortie enregistrée'):
+  !present?'Écho hors de l’historique affiché':
+  entry?statusOf(origin):now-origin.created>=WATCH_TTL_MS?'Observation ancienne · pas d’entrée':statusOf(origin);
+ // Même source, actif, unité et profil. Aucun rapprochement causal déduit de l’horaire.
+ const context=origin.source==='ict'&&origin.tf?history.filter(e=>
+  e.event==='observation'&&echoKey(e)===echoKey(origin)&&
+  e.created>=origin.created-WATCH_TTL_MS &&
+  e.created<=Math.min(now,origin.created+WATCH_TTL_MS)&&
+  (isWatch(e)||/^m:[A-Z0-9_]+_SWEPT:/.test(e.uid))
+ ).sort((a,b)=>a.created-b.created).slice(-5):[];
+ return {origin,terminal,status,present,context};
+}
+function renderBubble(){
+ const dialog=id('echo-bubble');
+ if(!dialog.open||!bubbleFocus)return;
+ const {origin:e,terminal,status,present,context}=getBubbleData(bubbleFocus);
+ const signature=JSON.stringify([e.uid,status,terminal?.uid,...context.map(x=>x.uid)]);
+ if(signature===bubbleSignature)return;
+ const update=!!bubbleSignature;
+ bubbleSignature=signature;
+ id('echo-bubble-title').textContent=e.symbol+' · '+(e.tf||'UT non transmise');
+ const body=id('echo-bubble-body'), nodes=[];
+ const tone=terminal||!present?'closed':e.kind;
+ nodes.push(element('div',fullSource(e)+(e.profileLabel?' · '+e.profileLabel:''),'eyebrow'),
+  element('p',status,'bubble-status '+tone),
+  element('p','Reçu le '+eventTime.format(e.created)+' (Paris)','muted'),
+  element('p',e.title));
+ if(e.event==='entry'){
+  const levels=element('dl',undefined,'stats');
+  const targets=(e.targets||[]).filter(p=>p!==e.tp);
+  const fields=[['Entrée',e.entry],['Stop',e.sl],...targets.map((p,i)=>['Objectif '+(i+1),p]),['Objectif final',e.tp]];
+  for(const [label,value] of fields){
+   const cell=element('div');cell.append(element('dt',label),element('dd',value||'Non transmis'));levels.append(cell);
+  }
+  nodes.push(levels);
+  if(e.source==='macd')nodes.push(element('p','Le détail du croisement et des filtres n’est pas transmis.','muted'));
+ }
+ if(terminal)nodes.push(element('p',eventTime.format(terminal.created)+' · '+terminal.title));
+ if(e.source==='ict'){
+  if(context.length){
+   nodes.push(element('p','Événements proches · lien avec ce setup non transmis','tagline'));
+   const list=element('ol',undefined,'bubble-list');
+   for(const hit of context){
+    const row=element('li'), time=element('time',shortTime.format(hit.created));
+    time.dateTime=new Date(hit.created).toISOString();
+    row.append(time,element('span',hit.title.replace(/\. Pas de signal d’entrée\.$/u,'')));
+    list.append(row);
+   }
+   nodes.push(list);
+  }
+  nodes.push(element('p','MSS, order block et retest : non transmis par ce flux.','muted'));
+ }
+ nodes.push(element('p','Alertes du Radar, pas des exécutions courtier.','muted'));
+ body.replaceChildren(...nodes);
+ if(update)id('echo-bubble-annonce').textContent=e.symbol+' · '+status+
+  (context.length?' · Dernier événement : '+context.at(-1).title:'');
+}
+function choose(next,control){
+ const focus=live().find(e=>e.id===next);
+ if(!focus)return;
+ pick=next;draw();
+ bubbleFocus=focus;bubbleReturn=control;bubbleSignature='';
+ id('echo-bubble-annonce').textContent='';
+ id('echo-bubble').showModal();renderBubble();
+}
+id('echo-bubble').addEventListener('close',()=>{
+ const original=bubbleFocus&&live().find(e=>sameBubble(e,bubbleFocus));
+ const target=original&&document.querySelector('[data-'+bubbleReturn+'="'+original.id+'"]');
+ (target||document.querySelector('#stream [data-row]')||id('motion')).focus({preventScroll:true});
+ bubbleFocus=null;bubbleSignature='';
+});
 function updateMotion(){
  id('radar').classList.toggle('paused',paused);
  id('motion').setAttribute('aria-pressed',String(paused));
@@ -357,6 +458,7 @@ function normalizeAlert(raw){
   trade,time:Number.isFinite(raw.time)?raw.time:Date.now(),canBeep:raw.canBeep===true,event:type,kind:type==='observation'?'observe':['buy','sell'].includes(direction)?direction:'observe',
   title:txt(raw.comment,220)||(type==='entry'?'Signal reçu. Motif non transmis.':type==='closed'?'Sortie reçue.':type==='expired'?'Signal expiré.':'Observation reçue.'),
   entry:num(raw.entry),sl:num(raw.stop),tp:num(raw.target),
+  targets:[...new Set((Array.isArray(raw.targets)?raw.targets:[]).slice(0,8).map(num).filter(Boolean))],
   a:typeof raw.angle==='number'&&Number.isFinite(raw.angle)?Math.min(43,Math.max(-43,raw.angle)):0};
 }
 function acceptAlert(raw,options){
