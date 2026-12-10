@@ -1251,6 +1251,21 @@
         .container { padding: 16px; }
         .status-section { width: 100%; justify-content: space-between; }
     }
+    .scanner-sonar { border:1px solid #264655; border-radius:12px; background:#0b1924; margin:9px 0 12px; overflow:hidden; }
+    .scanner-sonar summary { cursor:pointer; padding:10px 13px; font-size:14px; font-weight:750; color:#bfe9e7; }
+    .scanner-sonar summary span { color:#8da9bb; font-size:11px; margin-left:6px; font-weight:500; }
+    #sonar-frame { min-height:310px; }
+    .scanner-markets { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:5px; margin:10px 0; }
+    .scan-market { color:var(--text-primary,#edf5ff); background:#101f2a; border:1px solid #294556; border-radius:8px; padding:7px; cursor:pointer; text-align:left; min-width:0; }
+    .scan-market b,.scan-market span { display:block; overflow-wrap:anywhere; }
+    .scan-market b { font-size:12px; }.scan-market span { margin-top:3px; font-size:10px; color:#9bb2c3; }
+    .scan-market[aria-pressed=true] { border-color:#4bc7b4; background:#17323a; }
+    .scan-market[data-echo=observation] span { color:#a3c6ff; }
+    .scan-market[data-echo=entry] span { color:#7ee6bb; }
+    .scan-market[data-echo=closed] span { color:#e4c78c; }
+
+    #sonar-frame { display:block; width:100%; min-height:310px; border:0; background:#060e17; }
+    @media(max-width:600px){.scanner-markets{grid-template-columns:repeat(3,minmax(0,1fr))}}
 </style>
 </head>
 <body>
@@ -1293,6 +1308,19 @@
 
 <div class="container">
 <div id="view-scanner">
+    <div class="scanner-markets" role="group" aria-label="Marchés du Scanner et du Sonar">
+        <button type="button" class="scan-market" data-scanner-market="all" aria-pressed="true" onclick="setScannerMarket('all')"><b>Tous</b><span>Tous les marchés</span></button>
+        <button type="button" class="scan-market" data-scanner-market="index" aria-pressed="false" onclick="setScannerMarket('index')"><b>Indices</b><span>Aucun écho récent</span></button>
+        <button type="button" class="scan-market" data-scanner-market="commodity" aria-pressed="false" onclick="setScannerMarket('commodity')"><b>Matières premières</b><span>Aucun écho récent</span></button>
+        <button type="button" class="scan-market" data-scanner-market="forex" aria-pressed="false" onclick="setScannerMarket('forex')"><b>Forex</b><span>Aucun écho récent</span></button>
+        <button type="button" class="scan-market" data-scanner-market="crypto" aria-pressed="false" onclick="setScannerMarket('crypto')"><b>Crypto</b><span>Aucun écho récent</span></button>
+    </div>
+    <details class="scanner-sonar" id="scanner-sonar" open>
+        <summary>Sonar <span>Lecture seule · cliquer pour replier ou ouvrir</span></summary>
+        <iframe id="sonar-frame" title="Sonar du Scanner en lecture seule" referrerpolicy="no-referrer"></iframe>
+    </details>
+
+
 
     <!-- BANDEAU DE SYNTHÈSE : R du jour, signaux du jour, prochaine annonce forte (données déjà chargées dans la page) -->
     <div class="summary-strip" id="summary-strip" aria-label="Synthèse du jour">
@@ -1374,8 +1402,6 @@
             <button class="filter-btn active" id="filter-all-btn" onclick="applyFilter('ALL', this)">TOUS (18)</button>
             <button class="filter-btn" onclick="applyFilter('ACTIVE', this)">EN COURS</button>
             <button class="filter-btn" onclick="applyFilter('PRIORITY', this)" title="Affiche uniquement les opportunités actives qualifiées PRIORITAIRE (score >= 75 ou verdict Jarvis PRIORITAIRE)">⭐ PRIORITAIRES</button>
-            <button class="filter-btn" onclick="applyFilter('TRAD', this)">TRADITIONNEL</button>
-            <button class="filter-btn" onclick="applyFilter('CRYPTO', this)">CRYPTO</button>
             <button class="filter-btn" id="compact-all-toggle" onclick="toggleToutesCartesCompactes()" title="Réduit ou agrandit toutes les cartes qui portent un trade (en cours ou avec son résultat) : nom, sens, barre de progression avec TP1-TP4. Le chevron ▾ de chaque carte règle une carte seule.">📏 POSITIONS RÉDUITES : NON</button>
         </div>
         <div class="right-controls">
@@ -1992,7 +2018,7 @@
     let tpCount = 0;
     let slCount = 0;
     const activePositions = new Set();
-    let currentFilter = 'ALL';
+    let currentFilter = 'ALL', scannerMarketFilter = 'all';
     let marketCache = {};
     let lastSignalData = {};
     let lastSignalSession = {};
@@ -3172,6 +3198,194 @@
         chartAutoOpen = document.getElementById('auto-chart-toggle').checked;
     }
 
+    /* SONAR · projection locale des données déjà reçues par le tableau de bord. */
+    const sonarEvents = new Map(), sonarLiveEntries = new Map();
+    const sonarFrame = document.getElementById('sonar-frame');
+    let sonarFrameReady = false, sonarEventsRefreshPending = false;
+    const sonarVisible = () => document.getElementById('view-scanner').style.display !== 'none' && document.getElementById('scanner-sonar').open;
+    function sonarTime(v) {
+        return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v) ?
+            Date.parse(/(?:Z|[+-]\d{2}:\d{2})$/i.test(v) ? v : v + 'Z') : NaN;
+    }
+    function sonarMarket(symbol) {
+        if (/^(GOLD|XAUUSD|XAGUSD|USOIL|NATGAS)$/.test(symbol)) return 'commodity';
+        if (/^(US100|SPX500|US500|GER40|FR40)$/.test(symbol)) return 'index';
+        if (/^(?:EUR|USD|GBP|JPY|CHF|AUD|NZD|CAD){2}$/.test(symbol)) return 'forex';
+        if (ASSETS.CRYPTO.some(a => a.sym === symbol) || /USDT$|USDC(?:\.P)?$/.test(symbol)) return 'crypto';
+        return 'other';
+    }
+    function sonarNum(v) {
+        if (typeof v !== 'number' && !(typeof v === 'string' && /^\d+(?:\.\d+)?$/.test(v))) return undefined;
+        const n = Number(v); return Number.isFinite(n) && n > 0 ? n : undefined;
+    }
+    function sonarBase(r) {
+        const symbol = String(r.symbol || '').toUpperCase();
+        if (!/^[A-Z0-9._:-]{1,30}$/.test(symbol)) return null;
+        const strategy = String(r.strategy || 'RADAR').toUpperCase();
+        if (!/^[A-Z0-9_]{1,24}$/.test(strategy)) return null;
+        const source = strategy === 'RADAR' ? 'ict' : strategy === 'MACD_RSI_MA200' ? 'macd' : 'src-' + strategy.toLowerCase();
+        const config = typeof r.config === 'string' ? r.config.trim() : '';
+        const profile = config && /^[A-Za-z0-9 ._:/+-]{1,80}$/.test(config) ? config : '';
+        return {source_id:source, symbol, market:sonarMarket(symbol),
+            indicator:source === 'ict' ? 'ICT Radar' : source === 'macd' ? 'MACD RSI MA200' : strategy,
+            short_label:source === 'ict' ? 'ICT' : source === 'macd' ? 'MACD' : strategy.slice(0,10),
+            timeframe:/^[MHDW][1-9][0-9]{0,2}$/.test(r.tf || '') ? r.tf : '',
+            profile_id:profile, profile_label:profile,
+            // Écarte légèrement les échos proches sans inventer un classement d'importance.
+            angle:[...source + String(r.tf || '') + profile].reduce((a,c)=>(a*31+c.charCodeAt(0))%87,0)-43};
+    }
+    const sonarSetups = Object.freeze({ 'BSL SWEEP':'Balayage de liquidité haute signalé', 'SSL SWEEP':'Balayage de liquidité basse signalé',
+        'RETEST':'Entrée étiquetée RETEST par le Radar', 'OTE':'Entrée étiquetée OTE par le Radar' });
+    const sonarExits = Object.freeze({BE_HIT:'Sortie à l’équilibre', SL_HIT:'Stop touché', TP_HIT:'Objectif atteint', EXPIRED:'Signal expiré', REPLACED:'Signal remplacé'});
+    function sonarJournalEvents(trades) {
+        const rows=[];
+        for (const t of trades.slice(0,80)) {
+            const e=t.entry, x=t.exit;
+            if (!e || e._local || x?._local || !['BUY','SELL'].includes(e.direction)) continue;
+            const base=sonarBase(e), time=sonarTime(e.time);
+            if (!base || !Number.isFinite(time)) continue;
+            const trade=String(e.trade_id || ('historique-'+time)).slice(0,90);
+            const direction=e.direction.toLowerCase();
+            const status=String(e.status || '');
+            const kind=t.isOpen || x ? 'entry' : 'observation';
+            let comment=kind === 'observation' ? 'Entrée historique ; clôture non rapprochée.' :
+                base.source_id === 'ict' && Object.hasOwn(sonarSetups,status) ? sonarSetups[status]+'.' :
+                (direction==='buy'?'Signal d’achat':'Signal de vente')+' journalisé.';
+            if (base.source_id==='ict' && /^R\d+(?:\.\d+){1,2}$/.test(e.version || '')) comment+=' Version '+e.version+'.';
+            rows.push({...base,trade_id:trade,event_id:'e:'+trade+':'+time,event:kind,direction,comment,
+                entry:sonarNum(e.entry_price),stop:sonarNum(e.sl_price),target:sonarNum(e.tp_price),time,order:time,
+                canBeep:kind==='entry' && t.isOpen && !!e.trade_id && sonarLiveEntries.has(sonarKey(e))});
+            if (!x || !Object.hasOwn(sonarExits,x.status)) continue;
+            const close=sonarTime(x.time);
+            if (!Number.isFinite(close)) continue;
+            // Une sortie reste liée à la source, à l'UT et au profil de son entrée rapprochée.
+            const exitEvent=x.status==='EXPIRED'?'expired':'closed';
+            const result=typeof x.r_multiple==='number'?x.r_multiple:(typeof x.r_multiple==='string' && /^-?\d+(?:\.\d+)?$/.test(x.r_multiple)?Number(x.r_multiple):NaN);
+            rows.push({...base,trade_id:trade,event_id:'x:'+trade+':'+close,event:exitEvent,direction,time:close,order:Math.max(time,close),
+                comment:sonarExits[x.status]+(Number.isFinite(result)&&x.admissible!==false?' · '+result.toLocaleString('fr-FR')+' R':'')+'.'});
+        }
+        return rows;
+    }
+    function sonarMarketEvent(e) {
+        const base=sonarBase(e), time=sonarTime(e.time);
+        if (!base || !Number.isFinite(time) || !['SWEPT','BROKEN','FVG'].includes(e.kind) || !/^[A-Z0-9_]{1,45}$/.test(e.event || '')) return null;
+        const label=typeof e.label==='string'?e.label.slice(0,65):'Événement ICT';
+        const level=sonarNum(e.level), bottom=sonarNum(e.fvg_bot), top=sonarNum(e.fvg_top);
+        const comment=e.kind==='FVG'?label+(bottom!==undefined&&top!==undefined?' · '+formatDisplay(bottom)+' à '+formatDisplay(top):''):
+            label+(e.kind==='SWEPT'?' : balayage':' : cassure')+(level!==undefined?' à '+formatDisplay(level):'');
+        return {...base,time,order:time,event:'observation',event_id:'m:'+e.event+':'+(Number.isFinite(e.bar_time)?e.bar_time:time),comment:comment+'. Pas de signal d’entrée.'};
+    }
+    function rememberSonarEvents(events) {
+        for(const e of events) {
+            if(!e || typeof e !== 'object') continue;
+            const p=sonarMarketEvent(e);
+            if(p)sonarEvents.set(JSON.stringify([p.symbol,p.timeframe,p.event_id]),p);
+        }
+        if(sonarEvents.size>80) {
+            const recent=[...sonarEvents].sort((a,b)=>b[1].time-a[1].time).slice(0,80);
+            sonarEvents.clear();recent.forEach(([k,v])=>sonarEvents.set(k,v));
+        }
+        updateSonar();
+    }
+    async function refreshSonarEvents() {
+        if(sonarEventsRefreshPending)return;
+        sonarEventsRefreshPending=true;
+        try {
+            const response=await fetch('/api/events',{cache:'no-store'});
+            if(response.ok) {
+                const data=await response.json();
+                if(Array.isArray(data))rememberSonarEvents(data);
+            }
+        } catch { /* Pas de faux échos ni d'impact sur le scanner. */ }
+        finally { sonarEventsRefreshPending=false; }
+    }
+    function recordSonarLive(row) {
+        if (!sonarVisible() || !sonarFrameReady || isSyncing || row?.kind!=='entry' || row._local || !row.trade_id) return;
+        const now=Date.now();
+        for(const [k,t] of sonarLiveEntries)if(now-t>15000)sonarLiveEntries.delete(k);
+        sonarLiveEntries.set(sonarKey(row),now);
+    }
+    function sendSonarSnapshot() {
+        if (!sonarFrameReady || !sonarVisible()) return;
+        try {
+            const rows=sonarRows();
+            const now=Date.now();
+            for(const r of rows) if(r.canBeep&&now-r.time>15000)r.canBeep=false;
+            sonarFrame.contentWindow?.postMessage({type:'ict-sonar-snapshot',rows,marketFilter:scannerMarketFilter},location.origin);
+        } catch { /* Une erreur de vue ne doit jamais couper la réception des alertes. */ }
+    }
+    function showSonar() {
+        if(!sonarVisible())return;
+        if(!sonarFrame.getAttribute('src'))sonarFrame.src='/sonar?layout=scanner';
+        refreshSonarEvents();
+        sendSonarSnapshot();
+    }
+    sonarFrame.addEventListener('load',()=>{
+        if(sonarFrame.getAttribute('src')!=='/sonar?layout=scanner')return;
+        sonarFrameReady=true;
+        sendSonarSnapshot();
+    });
+    window.addEventListener('message',e=>{
+        if(e.origin!==location.origin || e.source!==sonarFrame.contentWindow || e.data?.type!=='ict-sonar-height')return;
+        if(Number.isFinite(e.data.height))sonarFrame.style.height=Math.max(310,Math.min(5600,Math.ceil(e.data.height)+4))+'px';
+    });
+
+
+    // L’appariement du sonar ne change ni le journal ni le moteur de positions.
+    function sonarKey(row) {
+        return JSON.stringify([row.symbol, row.strategy || 'RADAR', row.trade_id]);
+    }
+    function sonarTrades(rows) {
+        const trades = [], opened = new Map(), pendingExits = new Map();
+        for (const row of rows.filter(r => r && !r._local && (r.kind === 'entry' || r.kind === 'exit'))
+                              .sort((a,b) => (sonarTime(a.time) || 0) - (sonarTime(b.time) || 0))) {
+            const key = row.trade_id ? sonarKey(row) : null;
+            if (row.kind === 'entry') {
+                const trade = {entry: row, isOpen: key !== null, exit: null};
+                if (key && opened.has(key)) continue;
+                if (key) opened.set(key, trade);
+                trades.push(trade);
+            } else if (key && !pendingExits.has(key)) pendingExits.set(key, row);
+        }
+        for (const [key,x] of pendingExits) {
+            const t=opened.get(key);
+            if(t && sonarTime(x.time)>=sonarTime(t.entry.time)) { t.exit=x; t.isOpen=false; }
+        }
+        return trades.sort((a,b)=>(sonarTime(b.exit?.time||b.entry.time)||0)-(sonarTime(a.exit?.time||a.entry.time)||0));
+    }
+    let sonarCacheRows=-1, sonarCacheTrades=[];
+    function sonarRows() {
+        if (journalRows.length !== sonarCacheRows) {
+            sonarCacheTrades=sonarTrades(journalRows);
+            sonarCacheRows=journalRows.length;
+        }
+        return sonarJournalEvents(sonarCacheTrades).concat([...sonarEvents.values()]);
+    }
+    function updateSonar() {
+        try {
+            const newest = new Map();
+            for (const row of sonarRows()) {
+                if (row.time < Date.now()-24*60*60*1000) continue;
+                if (!newest.has(row.market) || newest.get(row.market).time < row.time) newest.set(row.market,row);
+            }
+            document.querySelectorAll('[data-scanner-market]').forEach(button=>{
+                const market=button.dataset.scannerMarket;
+                if(market==='all')return;
+                const row=newest.get(market);
+                button.lastElementChild.textContent=row ? row.symbol+(row.timeframe ? ' · '+row.timeframe : '') : 'Aucun écho récent';
+                button.dataset.echo=row?.event||'';
+            });
+            sendSonarSnapshot();
+        } catch { /* Le scanner et son journal restent indépendants du sonar. */ }
+    }
+    function setScannerMarket(market) {
+        if (!['all','index','commodity','forex','crypto'].includes(market)) return;
+        scannerMarketFilter=market;
+        document.querySelectorAll('[data-scanner-market]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.scannerMarket===market)));
+        refreshCardFilter();
+        sendSonarSnapshot();
+    }
+
     /* ===================== ONGLETS (Scanner / Journal) ===================== */
     function switchView(view) {
         document.getElementById('view-scanner').style.display = view === 'scanner' ? '' : 'none';
@@ -3182,6 +3396,7 @@
         document.getElementById('tab-calendar').classList.toggle('active', view === 'calendar');
         ['scanner', 'journal', 'calendar'].forEach(v => { const b = document.getElementById('bn-' + v); if (b) b.classList.toggle('active', v === view); });
         try { localStorage.setItem('ictRadarView', view); } catch (e) {}
+        if (view === 'scanner') showSonar();
         if (view === 'journal') { drawEquityCurve(); drawWinRateGauge(); }
         if (view === 'calendar' && calendarData.length === 0) loadCalendar();
     }
@@ -3579,6 +3794,7 @@
             else if (currentFilter === 'PRIORITY') show = isPrioritySymbol(sym);
             else if (currentFilter === 'TRAD') show = cat === 'TRAD';
             else if (currentFilter === 'CRYPTO') show = cat === 'CRYPTO';
+            show = show && (scannerMarketFilter === 'all' || sonarMarket(sym) === scannerMarketFilter);
             card.style.display = show ? 'flex' : 'none';
             if (show) visible++;
         });
@@ -3586,8 +3802,16 @@
         if (empty) {
             empty.textContent = currentFilter === 'PRIORITY'
                 ? "Aucune opportunité prioritaire en cours pour le moment."
-                : "Aucune position en cours pour le moment. Les cartes apparaîtront ici dès qu'un signal sera actif.";
+                : "Aucune carte ne correspond aux filtres actuels.";
             empty.style.display = visible === 0 ? '' : 'none';
+        }
+        for (const section of ['trad', 'crypto']) {
+            const grid = document.getElementById('grid-' + section);
+            const el = document.getElementById('sec-' + section);
+            if (!grid || !el) continue;
+            const count = [...grid.querySelectorAll('.card')].filter(c=>c.style.display!=='none').length;
+            el.style.display = count ? '' : 'none';
+            document.getElementById('count-' + section).textContent = count + (count===1 ? ' ACTIF' : ' ACTIFS');
         }
         const sortBtn = document.getElementById('sort-priority-btn');
         if (sortBtn) sortBtn.classList.toggle('active', sortByPriority);
@@ -4061,6 +4285,7 @@
             if (!Array.isArray(rows)) return;
             rows.forEach(addServerJournalRow);
             refreshJournalKpis();
+            updateSonar();
         } catch (e) {
             console.error('Erreur hydratation journal:', e);
         }
@@ -5476,14 +5701,21 @@
     // doublons sont éliminés (clé unique pour le journal, numéro de version pour les positions).
     let liveBuffering = false;
     const liveBuffer = [];
-    function handleLiveMessage(data) {
+    function handleLiveMessage(data, live = false) {
         if (data.type === "positions") { applyPositionsSnapshot(data.positions, data.version); return; }
-        if (data.type === "journal") { if (addServerJournalRow(data.row)) refreshJournalKpis(); return; }
+        if (data.type === "journal") {
+            if (data.row && addServerJournalRow(data.row)) {
+                if (live) recordSonarLive(data.row);
+                refreshJournalKpis();
+                updateSonar();
+            }
+            return;
+        }
     }
     // Aiguillage des messages journal / positions reçus en direct : en tampon pendant un chargement.
     function onLiveData(data) {
         if (data.type !== "positions" && data.type !== "journal") return false;
-        if (liveBuffering) liveBuffer.push(data); else handleLiveMessage(data);
+        if (liveBuffering) liveBuffer.push(data); else handleLiveMessage(data, true);
         return true;
     }
 
@@ -5493,7 +5725,8 @@
             await Promise.all([hydrateJournalFromServer(), loadPositionsFromServer()]);
         } finally {
             liveBuffering = false;
-            liveBuffer.splice(0).forEach(handleLiveMessage);
+            liveBuffer.splice(0).forEach(message => handleLiveMessage(message));
+            showSonar();
         }
     }
 
@@ -5526,7 +5759,7 @@
                 if (data.type === "last_alerts") { lastAlerts = data.last_alerts || {}; renderLastAlerts(); return; }
                 if (data.type === "storage") { storageStatus = data.storage || null; renderStorageBanner(); return; }
                 if (data.type === "qualification") { applyQualificationMessage(data); return; }
-                if (data.type === "event") { if (!isSyncing) pushMarketEventToast(data); return; }   // jamais vers processData : ce n'est pas un trade, la carte ne bouge pas
+                if (data.type === "event") { if (!isSyncing) pushMarketEventToast(data); rememberSonarEvents([data]); return; }   // jamais vers processData : ce n'est pas un trade, la carte ne bouge pas
                 if (data.type !== undefined) return; // Ignore proprement tout nouveau type de message inconnu sans toucher aux cartes
                 if (data.strategy && data.strategy !== "RADAR") { processStrategyAlert(data, { silent: isSyncing }); return; }   // autre stratégie (MACD…) : jamais vers processData
                 processData(data, { silent: isSyncing });
@@ -6247,6 +6480,11 @@
         });
     }
 
+    const scannerSonar = document.getElementById('scanner-sonar');
+    if(matchMedia('(max-width:760px)').matches) scannerSonar.open=false;
+    scannerSonar.addEventListener('toggle',()=>{ if(scannerSonar.open) showSonar(); });
+    showSonar();
+    setInterval(() => { if(sonarVisible()) updateSonar(); }, 30000);
     loadPortfolioVal();
     appliquerCartesCompactes();
     recomputePerformancePanel();

@@ -57,6 +57,15 @@ async def get_index():
         }
     )
 
+# Vue en lecture seule. Pas de nouvelle API ni lecture/écriture du stockage.
+@app.get("/sonar")
+async def get_sonar():
+    return FileResponse(os.path.join(os.path.dirname(__file__), "sonar_radar.html"),
+                        headers={"Cache-Control": "no-store",
+                                 "X-Frame-Options": "SAMEORIGIN",
+                                 "Content-Security-Policy": "frame-ancestors 'self'"})
+
+
 # Route santé pour ping automatique anti-sommeil Render (UptimeRobot / Cron)
 @app.get("/health")
 async def health_check():

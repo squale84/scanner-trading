@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ICT Radar Pro · Sonar</title>
+<style>
+:root{color-scheme:dark;--bg:#060e17;--panel:#0b1824;--line:#203747;--ink:#e7f5f7;--muted:#a2b9c9;--aqua:#65f0d7;--amber:#f6cb80;--blue:#8ebeff;--low:#7492a7;--mono:ui-monospace,Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;background:radial-gradient(ellipse at 38% 30%,#102534 0,var(--bg) 67%)}
+button{font:inherit;color:inherit;cursor:pointer}button:focus-visible{outline:2px solid var(--aqua);outline-offset:3px}button:disabled{opacity:.55;cursor:not-allowed}h1,h2,h3,p{margin:0}button svg{vertical-align:middle}
+.shell{width:min(1250px,100%);margin:auto;padding:28px 30px 32px}.top{display:flex;justify-content:space-between;align-items:center;gap:15px;border-bottom:1px solid var(--line);padding-bottom:17px}
+.brand{display:flex;gap:12px;align-items:center}.brand-icon{width:45px;height:45px;color:var(--aqua);background:#103433;border:1px solid #2e635d;border-radius:12px;display:grid;place-items:center}
+.brand strong{letter-spacing:.23em;font-size:23px;line-height:1}.mono,.eyebrow{font-family:var(--mono)}.eyebrow{letter-spacing:.16em;text-transform:uppercase;font-weight:700;font-size:11px;color:var(--aqua)}.brand small{display:block;color:var(--muted);font:10px var(--mono);letter-spacing:.12em;margin-top:4px}
+.badge{white-space:nowrap;border:1px solid #56452c;border-radius:100px;padding:5px 9px;background:#282315;color:var(--amber);font:700 10px var(--mono);letter-spacing:.055em}
+.intro{display:flex;gap:14px;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;padding:23px 0 16px}
+h1{font-size:clamp(28px,4.2vw,46px);letter-spacing:-.043em;font-weight:740;line-height:1.04;margin:5px 0 5px}
+.muted{color:var(--muted)}.intro .muted{font-size:13px}.toolbar{display:flex;flex-wrap:wrap;gap:7px;align-items:center}
+.button,.filter{background:#102231;border:1px solid #28465a;border-radius:8px;padding:7px 10px;min-height:37px;font-size:12px;font-weight:650}
+.button:hover,.filter:hover,.row:hover{border-color:var(--low);background:#142c3c}.primary{background:#67e5ce;color:#06251f;border-color:#76f6df;font-weight:800}.primary:hover{color:#071e19;background:#9af7e6}.button[aria-pressed=true]:not(.primary){border-color:#48a291;color:var(--aqua)}
+.grid{display:grid;grid-template-columns:minmax(0,1.67fr) minmax(0,1fr);gap:13px;align-items:start}
+.panel{background:rgba(11,24,36,.94);border:1px solid var(--line);border-radius:15px;min-width:0;overflow:hidden}
+.panel-head{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:15px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.panel h2{font-size:15px;font-weight:735}.tagline{font:10px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--low)}
+.mode{display:flex;align-items:center;gap:7px;color:var(--aqua);font:700 11px var(--mono);text-transform:uppercase}.lamp{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 9px currentColor}
+.filters{display:flex;flex-wrap:wrap;gap:5px;padding:11px 15px 4px;justify-content:center}.filter{color:var(--muted);min-height:32px;padding:5px 9px;font-size:11px}.filter[aria-pressed=true]{color:var(--aqua);background:#143338;border-color:#33685f}
+.stage{display:grid;place-items:center;padding:11px 13px 10px;background:radial-gradient(ellipse at center,#0c2830,#0a1823 72%)}
+.radar{position:relative;width:min(100%,458px);aspect-ratio:1;border:1px solid #325b63;border-radius:50%;isolation:isolate;background:radial-gradient(circle,#12333b 0%,#0b2029 48%,#071924 100%);box-shadow:inset 0 0 28px #08161f,0 0 32px #1f55513d}
+.radar .grid-svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.sweep{position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 0deg,transparent 268deg,#4bedd815 301deg,#4bedd84d 353deg,#adffe471 359deg,#a4ffe800 360deg);transform:rotate(var(--beam,0deg));pointer-events:none;mask-image:radial-gradient(circle,transparent 0%,#000 4%,#000 69%,transparent 71%)}
+.axis{position:absolute;font:650 clamp(7px,1.5vw,10px) var(--mono);color:#89b5bd;letter-spacing:.06em;pointer-events:none;text-transform:uppercase;white-space:nowrap}.north{top:7%;left:50%;transform:translateX(-50%)}.south{bottom:7%;left:50%;transform:translateX(-50%)}.west{left:4%;top:50%;transform:translateY(-50%)}.east{right:4%;top:50%;transform:translateY(-50%)}
+#echoes{position:absolute;inset:0;pointer-events:none}.echo{pointer-events:auto;position:absolute;z-index:2;display:grid;place-items:center;background:transparent;border:0;border-radius:50%;transform:translate(-50%,-50%);width:29px;height:29px;color:var(--c);padding:0;opacity:var(--fade,1)}
+.echo::before{content:'';width:10px;height:10px;border:2px solid currentColor;border-radius:50%;box-shadow:0 0 13px currentColor;display:block}.echo.buy::before,.echo.sell::before{background:currentColor}.echo.selected{z-index:3;opacity:1}.echo.selected::after{content:'';position:absolute;inset:1px;border:1px solid currentColor;border-radius:50%;opacity:.6}
+.echo .echo-label{position:absolute;left:25px;top:3px;white-space:nowrap;color:currentColor;font:700 10px var(--mono);padding:2px 3px;background:#0a1a23e6;border-radius:3px;pointer-events:none}.echo.right .echo-label{right:25px;left:auto}
+.radar-mid{position:absolute;width:6px;height:6px;border-radius:50%;background:#90c9cb;left:50%;top:50%;transform:translate(-50%,-50%);box-shadow:0 0 12px #63d1cd;pointer-events:none}.legend{display:flex;justify-content:center;flex-wrap:wrap;gap:7px 13px;padding:8px 10px 12px;color:var(--muted);font-size:11px}.legend i{font-style:normal;color:var(--aqua)}.legend .sell{color:var(--amber)}.legend .observe{color:var(--blue)}
+.rail{display:grid;gap:13px}.detail{padding:16px;min-height:207px}.detail h3{font-size:30px;font-weight:760;letter-spacing:-.035em;line-height:1.08;margin:5px 0}.status{border:1px solid #345764;border-radius:6px;padding:3px 6px;font:700 10px var(--mono);color:var(--blue);display:inline-block;margin:4px 0 7px}.status.buy{color:var(--aqua)}.status.sell{color:var(--amber)}.detail-desc{font-size:13px;color:var(--muted);min-height:30px}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:12px 0 0}.stats div{min-width:0;background:#0b2330;border:1px solid #203e50;border-radius:8px;padding:7px}.stats dt{font-size:10px;color:var(--muted);text-transform:uppercase}.stats dd{margin:1px 0 0;font:700 12px var(--mono);overflow-wrap:anywhere}
+.stream{display:grid;padding:3px 10px 9px}.row{display:grid;grid-template-columns:10px minmax(0,1fr) max-content;gap:8px;align-items:center;border:1px solid transparent;border-bottom-color:#1d3542;background:none;text-align:left;border-radius:5px;min-height:48px;padding:6px;min-width:0}
+.row i{background:var(--c);width:7px;height:7px;border-radius:50%;box-shadow:0 0 9px color-mix(in srgb,var(--c),transparent 40%)}.row[aria-pressed=true]{background:#102c38;border-color:#285361}.row strong{font:750 11px var(--mono)}.row small{display:block;color:var(--muted);font-size:11px}.row time{font:11px var(--mono);color:var(--muted)}.empty-list{color:var(--muted);padding:13px 8px;font-size:13px}
+.foot{padding:11px 0 0;color:var(--muted);font:11px var(--mono);display:flex;gap:7px;justify-content:space-between;flex-wrap:wrap}
+@media(max-width:850px){.shell{padding:16px 13px}.grid{grid-template-columns:1fr}.radar{width:min(100%,450px)}.rail{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:570px){.rail{grid-template-columns:1fr}.shell{padding:12px 8px 20px}.top{padding-bottom:10px}.intro{padding:14px 0 10px}.panel-head{padding:10px}.detail{padding:12px;min-height:auto}.stage{padding:8px 7px}.legend{padding-bottom:9px}.filters{padding:7px 8px 3px}.filter{padding:4px 6px}.echo .echo-label{font-size:8px;left:21px}.echo.right .echo-label{right:21px;left:auto}}
+
+
+.echo.ephemeral::before{background:#ff8195;border-color:#ffd0d7}
+.echo .ping-ring{opacity:0;pointer-events:none;position:absolute;inset:1px;border-radius:50%;border:1.5px solid #7df5ef}
+.echo .ping-ring.confirm{border-color:#a6ff93;box-shadow:0 0 9px #a6ff9380}
+.status.expired,.legend .expired{color:#ff9daf}
+.detail-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:11px}
+.detail-actions .button{min-height:32px;padding:4px 8px;font-size:11px}
+
+.secondary-filters{display:flex;justify-content:center;align-items:center;gap:6px;padding:4px 12px 0;flex-wrap:wrap}
+.secondary-filters .tagline{margin-right:4px}
+.hist{margin-top:13px}.hist .panel-head{padding-bottom:12px}.hist-list{list-style:none;padding:1px 14px 8px;margin:0}
+.hist-row{display:grid;grid-template-columns:68px 168px minmax(0,1fr);align-items:start;gap:8px 11px;padding:9px 2px;border-bottom:1px solid var(--line);font-size:13px}
+.hist-row:last-child{border-bottom:0}.hist-row time{color:var(--muted);font:11px var(--mono);padding-top:3px}
+.hist-row strong{display:block;font:750 11px var(--mono);padding-top:2px}.hist-row .tagline{color:var(--muted);letter-spacing:.04em}
+.hist-row .line-label{font:700 10px var(--mono);letter-spacing:.08em;text-transform:uppercase;display:block;margin-bottom:2px;color:var(--aqua)}
+.hist-row .line-label.closed,.hist-row .line-label.expired{color:var(--amber)}
+.status.closed{color:var(--amber)}.echo.closed::before{background:#d3b88a;border-color:#e4cfa8}
+@media(max-width:600px){.hist-row{grid-template-columns:62px minmax(0,1fr)}.hist-row .event-note{grid-column:2}.hist-list{padding-inline:9px}}
+
+.source-filters{display:flex;flex-wrap:wrap;justify-content:center;gap:5px}
+.secondary-filters select{color:var(--ink);max-width:180px}
+.signal-profile{display:block;color:var(--muted);font:11px var(--mono);margin:3px 0}
+.hist-row .signal-profile{margin-top:4px}
+.row .signal-profile{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.detail .eyebrow{overflow-wrap:anywhere}
+.scanner-layout .shell{padding:5px 8px 8px}.scanner-layout .intro{padding:4px 4px 8px}
+.scanner-layout .intro h1,.scanner-layout .intro .muted,.scanner-layout .filters,
+.scanner-layout .hist,.scanner-layout .foot {display:none}
+.scanner-layout .radar {width:min(100%,324px)}
+.scanner-layout .rail {max-height:430px;overflow:auto}
+.scanner-layout .detail {min-height:145px}
+.scanner-layout .panel-head {padding:8px}
+.scanner-layout .secondary-filters {display:none}
+@media (max-width:560px){.scanner-layout .rail{max-height:315px}.scanner-layout .radar{width:min(100%,270px)}}
+</style>
+</head>
+<body>
+<main class="shell">
+<section class="intro">
+<div><p class="eyebrow">ICT Radar Pro / Vue de lecture</p><h1>Sonar</h1><p class="muted">Échos des alertes déjà reçues par le Radar, séparés par actif, indicateur, timeframe et profil.</p></div>
+<div class="toolbar">
+<button class="button" id="motion" type="button" aria-pressed="false">Pause du balayage</button>
+<button class="button" id="sound" type="button" aria-pressed="false">Son coupé</button>
+<span class="badge" id="sonar-mode">LECTURE SEULE</span>
+</div>
+</section>
+<div class="grid">
+<section class="panel" aria-labelledby="radar-title">
+<div class="panel-head"><div><p class="tagline">Console de détection</p><h2 id="radar-title">Radar multi-actifs</h2></div><div id="state" class="mode"><span class="lamp"></span><span id="state-label">Vue en lecture</span></div></div>
+<div class="filters" role="group" aria-label="Filtrer par marché">
+<button class="filter" type="button" data-market="all" aria-pressed="true">Tous</button>
+<button class="filter" type="button" data-market="forex" aria-pressed="false">Forex</button>
+<button class="filter" type="button" data-market="index" aria-pressed="false">Indices</button>
+<button class="filter" type="button" data-market="crypto" aria-pressed="false">Crypto</button>
+<button class="filter" type="button" data-market="commodity" aria-pressed="false">Matières premières</button>
+<button class="filter" type="button" data-market="other" aria-pressed="false">Autres</button>
+</div>
+<div class="secondary-filters" role="group" aria-label="Filtrer par indicateur">
+<span class="tagline">Indicateur</span><div class="source-filters" id="source-filters"></div>
+</div>
+<div class="secondary-filters">
+<label class="tagline" for="tf-filter">Timeframe</label>
+<select id="tf-filter" class="filter"><option value="all">Tous</option></select>
+<label class="tagline" for="profile-filter">Profil</label>
+<select id="profile-filter" class="filter"><option value="all">Tous</option></select>
+</div>
+<div class="stage">
+<div class="radar" id="radar">
+<svg class="grid-svg" viewBox="0 0 400 400" fill="none" aria-hidden="true">
+<defs><pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" stroke="#326173" opacity=".28"/></pattern><clipPath id="scope"><circle cx="200" cy="200" r="199"/></clipPath></defs>
+<circle cx="200" cy="200" r="198" fill="url(#grid)" clip-path="url(#scope)"/>
+<g stroke="#3b6874" opacity=".68"><circle cx="200" cy="200" r="42"/><circle cx="200" cy="200" r="83"/><circle cx="200" cy="200" r="124"/><circle cx="200" cy="200" r="165"/><circle cx="200" cy="200" r="190"/><path d="M200 14v372M14 200h372" opacity=".65"/><path d="M66 66l268 268M66 334L334 66" opacity=".42" stroke-dasharray="3 5"/></g>
+</svg>
+<div class="sweep" aria-hidden="true"></div>
+<span class="axis north">Forex</span><span class="axis east">Indices</span><span class="axis south">Crypto</span><span class="axis west">Matières</span>
+<div class="radar-mid" aria-hidden="true"></div><div id="echoes"></div>
+</div>
+</div>
+<div class="legend"><span><i>●</i> Achat signalé</span><span><i class="sell">●</i> Vente signalée</span><span><i class="observe">○</i> Observation</span><span><i class="expired">●</i> Expiré</span><span>Distance = ancienneté</span></div>
+</section>
+<div class="rail">
+<section class="panel" aria-labelledby="detail-title">
+<div class="panel-head"><div><p class="tagline">Écho sélectionné</p><h2 id="detail-title">Fiche du signal</h2></div><span class="tagline" id="detail-time"></span></div>
+<div class="detail" id="detail"></div>
+</section>
+<section class="panel" aria-labelledby="stream-title">
+<div class="panel-head"><div><p class="tagline">Dernier écho par configuration</p><h2 id="stream-title">Derniers échos</h2></div><span id="count" class="tagline"></span></div>
+<div class="stream" id="stream"></div>
+</section>
+</div>
+</div>
+<section class="panel hist" aria-labelledby="hist-title">
+<div class="panel-head"><div><p class="tagline">Extrait du journal existant et événements ICT</p><h2 id="hist-title">Historique ATLAS</h2></div><span class="tagline" id="hist-count"></span></div>
+<ol id="history" class="hist-list"></ol>
+</section>
+<div class="foot"><span>LECTURE SEULE · AUCUN ORDRE · AUCUNE ALERTE MODIFIÉE</span><span id="announce" role="status" aria-live="polite"></span></div>
+</main>
+<script>
+'use strict';
+const names={forex:'Forex',index:'Indices',crypto:'Crypto',commodity:'Matières premières',other:'Autres'};
+const bearing={forex:-90,index:0,crypto:90,commodity:180,other:-138};
+const hues={closed:'#e3c88f',expired:'#ff8195',buy:'#67f1d4',sell:'#f6c67b',observe:'#91bfff'};
+const id = s => document.getElementById(s);
+const compactLayout=new URLSearchParams(location.search).get('layout')==='scanner';
+if(compactLayout)document.body.classList.add('scanner-layout');
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const sources=new Map();
+const fullSource=s=>sources.get(s.source)?.name||s.source;
+const shortSource=s=>sources.get(s.source)?.short||s.source;
+const profileName=s=>s.profileLabel||'Profil non transmis';
+// Tableaux sérialisés : pas de collision si un identifiant contient un séparateur.
+const echoKey=s=>JSON.stringify([s.symbol,s.source,s.tf||'',s.profile||'']);
+const tradeKey=s=>JSON.stringify([s.symbol,s.source,s.tf||'',s.profile||'',s.trade]);
+const tfOptions=new Set();
+const profiles=new Map();
+let paused=reduced,audio=null,sound=false,filter='all',sourceFilter='all',tfFilter='all',profileFilter='all',serial=0;
+let snapshotLoading=false,hasSnapshot=false;const audible=new Set(),pendingPulses=[];
+let history=[];
+const seen=new Set(), activeTrades=new Map();
+let beam=0,lastFrame=null;
+const pulseAnimations=new WeakMap();
+let signals=[],pick=null;
+const statusOf = s => s.closed ? (s.expired?'Signal expiré':'Sortie enregistrée') :
+ s.kind==='buy'?'Achat signalé':s.kind==='sell'?'Vente signalée':'Observation · pas d’entrée';
+const matches = e => (filter==='all'||e.market===filter)&&(sourceFilter==='all'||e.source===sourceFilter)&&
+ (tfFilter==='all'||e.tf===tfFilter)&&(profileFilter==='all'||(e.profile||'')===profileFilter);
+const live = () => signals.filter(matches).slice(0,12);
+function element(tag,text,cls){
+ const n=document.createElement(tag); if(text!==undefined)n.textContent=text; if(cls)n.className=cls; return n;
+}
+function timelabel(e){return new Date(e.created).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}
+function headline(){
+ const e=signals.find(s=>s.id===pick);
+ const content=id('detail'); content.replaceChildren(); id('detail-time').textContent=e?timelabel(e):'';
+ if(!e){content.append(element('p','On écoute. Aucun écho dans ce secteur.','muted'));return}
+ content.append(element('div',fullSource(e)+' · '+names[e.market]+' · '+(e.tf||'UT non transmise'),'eyebrow'),element('h3',e.symbol),element('span',profileName(e),'signal-profile'),
+  element('span',statusOf(e),'status '+(e.expired?'expired':e.closed?'closed':e.kind)),
+  element('p',e.closed?e.note||e.title:e.expired?'Sorti du suivi, aucun signal actif.':e.title,'detail-desc'));
+ if(e.expired||e.closed)return;
+ if(e.kind==='observe'){
+  content.append(element('p','Pas d’entrée, de stop ou de cible transmis.','muted'));
+  return
+ }
+ const levels=element('dl',undefined,'stats'); [['Entrée',e.entry],['Stop',e.sl],['Objectif',e.tp]].forEach(([k,v])=>{
+  const cell=element('div');cell.append(element('dt',k),element('dd',v||'—'));levels.append(cell)
+ });content.append(levels)
+}
+function displayedEcho(eid){return document.querySelector('[data-echo="'+eid+'"]')}
+function burst(eid,kind){
+ const dot=displayedEcho(eid);
+ const ring=dot?.querySelector('.ping-ring.'+kind);
+ if(!ring||typeof ring.animate!=='function'||reduced)return;
+ pulseAnimations.get(ring)?.cancel();
+ const confirm=kind==='confirm';
+ pulseAnimations.set(ring,ring.animate([
+  {opacity:0,transform:'scale(.42)'},
+  {opacity:confirm?.95:.82,transform:'scale(.77)',offset:.18},
+  {opacity:0,transform:confirm?'scale(2.4)':'scale(1.70)'}
+ ],{duration:confirm?1050:640,easing:'ease-out'}));
+ if(!confirm) dot.animate([{filter:'brightness(1.85)'},{filter:'brightness(1)'}],{duration:310,easing:'ease-out'});
+}
+function mod(v){return (v%360+360)%360}
+function sweepCrosses(prev,delta,angle){
+ const distance=mod(angle-prev);
+ return distance>0&&distance<=delta;
+}
+function tickSweep(time){
+ const dt=lastFrame===null?0:Math.min(115,Math.max(0,time-lastFrame));
+ lastFrame=time;
+ if(!paused&&dt>0){
+  const arc=dt*360/8000,prev=beam;
+  beam=mod(beam+arc);
+  id('radar').style.setProperty('--beam',beam+'deg');
+  for(const e of live()){
+   if(!e.expired&&!e.closed&&sweepCrosses(prev,arc,mod(bearing[e.market]+e.a+90)))burst(e.id,'swept')
+  }
+ }
+ requestAnimationFrame(tickSweep)
+}
+function position(e,i){
+ const age=Math.max(0,(Date.now()-e.created)/1000);
+ // 15 minutes couvrent l’échelle. Le secteur et l’angle restent stables.
+ const r=e.expired||e.closed?39:12+Math.min(1,age/900)*27;
+ const theta=(bearing[e.market]+e.a)*Math.PI/180;
+ const x=50+Math.cos(theta)*r,y=50+Math.sin(theta)*r;
+ return {x,y,fade:Math.max(.4,1-age/1400)}
+}
+function draw(){
+ const all=live();
+ renderFilters();
+ renderHistory();
+ if(!all.some(e=>e.id===pick))pick=all[0]?.id||null;
+ headline();
+ id('count').textContent=all.length+' '+(all.length===1?'écho':'échos');
+ for(const b of document.querySelectorAll('[data-market]'))b.setAttribute('aria-pressed',String(b.dataset.market===filter));
+ const dots=[],rows=[];
+ all.forEach((e,i)=>{
+  const p=position(e,i);
+  const dot=element('button',undefined,'echo '+(e.expired?'ephemeral':e.closed?'closed':e.kind)+(e.id===pick?' selected':'')+(p.x>53?' right':''));
+  dot.type='button';dot.dataset.echo=String(e.id);dot.title=e.symbol+' · '+shortSource(e)+' · '+(e.tf||'UT ?')+' · '+profileName(e);dot.setAttribute('aria-label',dot.title+', '+statusOf(e));
+  dot.setAttribute('aria-pressed',String(e.id===pick));
+  dot.style.setProperty('--c',hues[e.expired?'expired':e.closed?'closed':e.kind]);dot.style.setProperty('--fade',e.expired?.78:p.fade);dot.style.left=p.x+'%';dot.style.top=p.y+'%';
+  for(const k of ['swept','confirm']){
+   const ring=element('i',undefined,'ping-ring '+k);ring.setAttribute('aria-hidden','true');dot.append(ring)
+  }
+  // Les quatre profils GOLD peuvent se croiser près du centre : leur libellé complet
+  // reste dans le fil et sur la fiche. Le point sélectionné garde son libellé.
+  const collocated=all.filter(other=>other.symbol===e.symbol).length>2;
+  if(e.id===pick||(!collocated&&i<5))dot.append(element('span',e.symbol+' '+shortSource(e)+(collocated?' '+(e.tf||'') : ''),'echo-label'));
+  dot.onclick=()=>choose(e.id,'echo');dots.push(dot);
+  const row=element('button',undefined,'row');row.type='button';row.dataset.row=String(e.id);
+  row.style.setProperty('--c',hues[e.expired?'expired':e.closed?'closed':e.kind]);row.setAttribute('aria-pressed',String(e.id===pick));
+  const lead=element('span');lead.append(element('strong',e.symbol+' · '+shortSource(e)+' · '+(e.tf||'UT non transmise')),element('span',profileName(e),'signal-profile'),element('small',e.expired?'Écho expiré':e.title));
+  row.append(element('i'),lead,element('time',timelabel(e)));row.onclick=()=>choose(e.id,'row');rows.push(row)
+ });
+ id('echoes').replaceChildren(...dots);
+ id('stream').replaceChildren(...(rows.length?rows:[element('p','Aucun écho dans ce filtre.','empty-list')]))
+}
+function choose(next,control){pick=next;draw();document.querySelector('[data-'+control+'="'+next+'"]')?.focus({preventScroll:true})}
+function updateMotion(){
+ id('radar').classList.toggle('paused',paused);
+ id('motion').setAttribute('aria-pressed',String(paused));
+ id('motion').textContent=paused?'Reprendre le balayage':'Pause du balayage';
+ id('state-label').textContent=paused?'Balayage en pause':'Vue en lecture';
+}
+function ping(){
+ if(!sound||!audio||audio.state!=='running')return;
+ [540,715].forEach((hz,i)=>{
+  const t=audio.currentTime+i*.14;const osc=audio.createOscillator(),gain=audio.createGain();
+  osc.type='sine';osc.frequency.value=hz;gain.gain.setValueAtTime(.001,t);gain.gain.exponentialRampToValueAtTime(.10,t+.024);gain.gain.exponentialRampToValueAtTime(.001,t+.12);
+  osc.connect(gain);gain.connect(audio.destination);osc.start(t);osc.stop(t+.13)
+ });
+}
+document.querySelectorAll('[data-market]').forEach(n=>n.onclick=()=>{filter=n.dataset.market;draw()});
+let filterSignature='';
+id('tf-filter').onchange=e=>{tfFilter=e.target.value;draw()};
+id('profile-filter').onchange=e=>{profileFilter=e.target.value;draw()};
+function registerRoute(e){
+ if(!sources.has(e.source))sources.set(e.source,{name:e.indicator||e.source,short:e.short||e.indicator||e.source});
+ tfOptions.add(e.tf||'');
+ if(!profiles.has(e.profile||''))profiles.set(e.profile||'',profileName(e));
+}
+function renderFilters(){
+ const signature=JSON.stringify([[...sources.keys()],[...tfOptions],[...profiles.keys()]]);
+ if(filterSignature!==signature){
+  filterSignature=signature;
+  id('source-filters').replaceChildren(...[['all',{name:'Tous'}],...sources.entries()].map(([key,v])=>{
+   const b=element('button',v.name,'filter');b.type='button';b.dataset.source=key;
+   b.onclick=()=>{sourceFilter=key;draw()};return b
+  }));
+  function options(target,entries){
+   id(target).replaceChildren(...entries.map(([key,label])=>{const o=element('option',label);o.value=key;return o}));
+  }
+  options('tf-filter',[['all','Tous'],...[...tfOptions].map(x=>[x,x||'UT non transmise'])]);
+  options('profile-filter',[['all','Tous'],...profiles]);
+ }
+ for(const b of id('source-filters').children)b.setAttribute('aria-pressed',String(b.dataset.source===sourceFilter));
+ id('tf-filter').value=tfFilter;id('profile-filter').value=profileFilter
+}
+id('motion').onclick=()=>{paused=!paused;if(!paused)id('radar').classList.add('motion-ok');updateMotion()};
+id('sound').onclick=async()=>{
+ if(!sound){
+  const A=window.AudioContext||window.webkitAudioContext;
+  if(!A){id('announce').textContent='Audio indisponible sur ce navigateur.';return}
+  try{audio=audio||new A();await audio.resume();sound=true}catch{ id('announce').textContent='Le navigateur n’a pas activé l’audio.';return }
+ }else sound=false;
+ id('sound').setAttribute('aria-pressed',String(sound));id('sound').textContent=sound?'Son activé':'Son coupé'
+};
+function remember(event){
+ history.unshift({...event});
+ if(history.length>60)history.pop();
+}
+function renderHistory(){
+ const rows=history.filter(matches).sort((a,b)=>b.created-a.created);
+ id('hist-count').textContent=rows.length+' '+(rows.length===1?'événement':'événements');
+ const labels={observation:'Observation',entry:'Entrée confirmée',closed:'Sortie',expired:'Expiration'};
+ const items=rows.map(e=>{
+  const r=element('li',undefined,'hist-row');
+  const identity=element('div');
+  identity.append(element('strong',e.symbol+' · '+(e.tf||'UT non transmise')),element('span',fullSource(e),'tagline'),element('span',profileName(e),'signal-profile'));
+  const detail=element('div',undefined,'event-note');
+  detail.append(element('span',labels[e.event]||'Événement','line-label '+e.event),element('span',e.note||e.title));
+  if(e.event==='entry'&&e.entry&&e.sl&&e.tp)detail.append(element('div','Entrée '+e.entry+' · stop '+e.sl+' · objectif '+e.tp,'muted'));
+  r.append(element('time',timelabel(e)),identity,detail);return r
+ });
+ id('history').replaceChildren(...(items.length?items:[element('li','Aucun événement pour ces filtres.','empty-list')]))
+}
+// Point d'entrée générique de cette maquette. Aucun appel réseau.
+function normalizeAlert(raw){
+ if(!raw||typeof raw!=='object')return null;
+ const txt=(v,n)=>typeof v==='string'?v.trim().slice(0,n):'';
+ const uid=txt(raw.event_id,180),source=txt(raw.source_id,50),indicator=txt(raw.indicator,80);
+ const symbol=txt(raw.symbol,35).toUpperCase(),market=txt(raw.market,20);
+ const type=txt(raw.event,20),direction=txt(raw.direction,10).toLowerCase();
+ const tf=txt(raw.timeframe,8).toUpperCase(),profile=txt(raw.profile_id,80);
+ const trade=txt(raw.trade_id,100),profileLabel=txt(raw.profile_label,80);
+ if(!uid||!/^[a-z][a-z0-9._-]*$/i.test(source)||['all','__proto__','constructor'].includes(source)||
+    !indicator||!symbol||!Object.hasOwn(names,market)||!['observation','entry','closed','expired'].includes(type))return null;
+ if(!/^[A-Z0-9._:-]+$/.test(symbol)||(tf&&!/^(?:M|H|D|W)[1-9][0-9]{0,2}$/.test(tf))||
+    (profile&&!/^[a-z0-9_ .:/+-]+$/i.test(profile))||profile.toLowerCase()==='all')return null;
+ if((type==='entry'&&!['buy','sell'].includes(direction))||
+    (type!=='observation'&&!trade))return null;
+ const num=x=>typeof x==='number'&&Number.isFinite(x)&&x>0?
+    x.toLocaleString('fr-FR',{maximumFractionDigits:8}):undefined;
+ return {uid,source,indicator,short:txt(raw.short_label,12),symbol,market,tf,profile,profileLabel:profile?profileLabel||profile:'',
+  trade,time:Number.isFinite(raw.time)?raw.time:Date.now(),canBeep:raw.canBeep===true,event:type,kind:type==='observation'?'observe':['buy','sell'].includes(direction)?direction:'observe',
+  title:txt(raw.comment,220)||(type==='entry'?'Signal reçu. Motif non transmis.':type==='closed'?'Sortie reçue.':type==='expired'?'Signal expiré.':'Observation reçue.'),
+  entry:num(raw.entry),sl:num(raw.stop),tp:num(raw.target),
+  a:typeof raw.angle==='number'&&Number.isFinite(raw.angle)?Math.min(43,Math.max(-43,raw.angle)):0};
+}
+function acceptAlert(raw,options){
+ const normal=normalizeAlert(raw);
+ return normal?ingest(normal,options):false;
+}
+function ingest(p,{silent=false}={}){
+ const fingerprint=JSON.stringify([echoKey(p),p.uid]);
+ if(!p.uid||seen.has(fingerprint))return false;
+ seen.add(fingerprint);
+ const e={...p,created:p.time};
+ registerRoute(e);
+ const completion=e.event==='closed'||e.event==='expired';
+ if(completion){
+  const key=e.trade?tradeKey(e):null;
+  const previous=key?activeTrades.get(key):null;
+  if(!previous){
+   remember({...e,note:e.title+' · aucune entrée correspondante dans cet historique.'});
+   if(!snapshotLoading)draw();return true
+  }
+  activeTrades.delete(key);
+  remember({...e,note:e.title+' · rattaché à l’entrée '+timelabel(previous)+'.'});
+  // Une sortie tardive ne remplace jamais l’écho d’une autre position du même indicateur.
+  signals=signals.map(s=>s.id!==previous.id?s:{...s,closed:true,expired:e.event==='expired',title:e.title,
+    note:e.note||e.title,created:e.created});
+  if(!snapshotLoading)draw();return true
+ }
+ const next={...e,id:++serial};
+ if(e.event==='entry'&&next.trade)activeTrades.set(tradeKey(next),next);
+ remember(next);
+ // Chaque actif conserve un dernier écho différent pour chacun de ses indicateurs.
+ signals=[next,...signals.filter(s=>echoKey(s)!==echoKey(next))].slice(0,220);
+ if(matches(next)&&!silent)pick=next.id;
+ if(!snapshotLoading)draw();
+ if(e.event==='entry'&&!silent){
+  if(matches(next)){burst(next.id,'confirm');ping()}
+ }
+ if(!silent)id('announce').textContent='Écho reçu : '+next.symbol+' · '+shortSource(next)+' · '+next.tf;
+ return true
+}
+window.addEventListener('message',event=>{
+ if(event.source!==parent||event.origin!==location.origin||event.data?.type!=='ict-sonar-snapshot'||!Array.isArray(event.data.rows))return;
+ const data=event.data;
+ if(compactLayout)filter=['all','index','commodity','forex','crypto'].includes(data.marketFilter)?data.marketFilter:'all';
+ id('sonar-mode').textContent=data.localFixture?'TEST LOCAL · SIGNAUX FICTIFS':'LECTURE SEULE';
+ const rows=data.rows.filter(row=>row&&Number.isFinite(row.order)).sort((a,b)=>
+   a.order-b.order||(a.event==='entry'?0:1)-(b.event==='entry'?0:1));
+ const selected=signals.find(s=>s.id===pick);
+ const selectedKey=selected?echoKey(selected):null;
+ signals=[];history=[];activeTrades.clear();seen.clear();
+ pendingPulses.length=0;
+ snapshotLoading=true;
+ for(const raw of rows.slice(-220)){
+  const e=normalizeAlert(raw);
+  if(!e)continue;
+  const key=JSON.stringify([echoKey(e),e.uid]);
+  const fresh=!audible.has(key);
+  if(ingest(e,{silent:true})&&e.event==='entry'&&hasSnapshot&&e.canBeep&&fresh&&matches(e))pendingPulses.push(key);
+  if(fresh)audible.add(key);
+ }
+ while(audible.size>700)audible.delete(audible.values().next().value);
+ snapshotLoading=false;hasSnapshot=true;
+ pick=signals.find(s=>echoKey(s)===selectedKey)?.id||null;
+ draw();
+ let notify=false;
+ for(const s of live()){
+  const key=JSON.stringify([echoKey(s),s.uid]);
+  if(pendingPulses.includes(key)&&!s.closed){burst(s.id,'confirm');notify=true;}
+ }
+ if(notify){ping();id('announce').textContent='Nouveau signal confirmé par le journal.';}
+});
+const size=new ResizeObserver(()=>{
+ if(parent===window)return;
+ const height=document.querySelector('main').getBoundingClientRect().height;
+ parent.postMessage({type:'ict-sonar-height',height},location.origin);
+});
+size.observe(document.querySelector('main'));
+setInterval(()=>{
+ // Déplace les échos sans reconstruire les boutons et sans interrompre le clavier.
+ const all=live();
+ for(const button of id('echoes').children){
+  const e=all.find(s=>s.id===Number(button.dataset.echo));if(!e)continue;
+  const p=position(e);button.style.left=p.x+'%';button.style.top=p.y+'%';button.style.setProperty('--fade',e.expired?.78:p.fade)
+ }
+},3000);
+updateMotion();draw();requestAnimationFrame(tickSweep);
+</script>
+</body>
+</html>
