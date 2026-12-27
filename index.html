@@ -4110,26 +4110,76 @@
         refreshJournalKpis();
         scheduleJournalRender();
     }
+    // Comparatif par version : uniquement clôtures appariées, sans modifier le journal brut.
+    function verifiedJournalCompareRows(rows) {
+        const versionFamilies = {'R6.7':'RADAR','MACD1.8':'MACD_RSI_MA200','MACD2.1':'MACD_RSI_MA200'};
+        const validStatuses = new Set(['SL_HIT','TP_HIT','EXPIRED','BE_HIT']);
+        const num = v => v === null || v === undefined || typeof v === 'boolean' || String(v).trim() === '' ? NaN : Number(String(v).replace(',','.'));
+        const ms = v => typeof v === 'string' && v.trim() ? Date.parse(/Z$|[+-]\d\d:\d\d$/.test(v) ? v : v+'Z') : NaN;
+        const family = r => r && Object.prototype.hasOwnProperty.call(versionFamilies,r.version) && rowStrategy(r) === versionFamilies[r.version] ? versionFamilies[r.version] : null;
+        const key = r => JSON.stringify([family(r),r.symbol,r.version,r.tf,r.trade_id]);
+        const levels = r => [num(r.entry_price),num(r.sl_price),num(r.tp_price)];
+        const same = (e,x) => e.direction === x.direction && levels(e).every((n,i) => Number.isFinite(n) && Math.abs(n-levels(x)[i]) <= Math.max(1e-10,Math.abs(n)*1e-9));
+        const es = new Map(), xs = new Map(), excluded = {identity:0,status:0,r:0,duplicate:0,pair:0,levels:0,context:0}, trades=[];
+        for (const r of rows) {
+            if (!family(r) || (r.kind !== 'entry' && r.kind !== 'exit')) continue;
+            if (!r.trade_id || !r.symbol || !r.tf || !Number.isFinite(ms(r.time))) {
+                if(r.kind==='exit')excluded.identity++;
+                continue;
+            }
+            // Grouper d'abord toutes les sorties de l'identité : une clôture contradictoire ne peut pas passer.
+            const m = r.kind==='entry' ? es : xs;
+            const k = key(r);
+            if(!m.has(k))m.set(k,[]);
+            m.get(k).push(r);
+        }
+        for (const [k,ar] of xs) {
+            if(ar.length !== 1) { excluded.duplicate += ar.length; continue; }
+            const x=ar[0], rr=num(x.r_multiple);
+            if(!validStatuses.has(x.status)){excluded.status++;continue;}
+            if(!Number.isFinite(rr)){excluded.r++;continue;}
+            const ep=(es.get(k)||[]).filter(e=>ms(e.time)<=ms(x.time)&&same(e,x));
+            if(ep.length!==1){excluded.pair++;continue;}
+            const e=ep[0], [p,sl,tp]=levels(x);
+            if(!['BUY','SELL'].includes(x.direction)||!(p>0&&sl>0&&tp>0)||!(x.direction==='BUY' ? sl<p&&tp>p : tp<p&&sl>p)){excluded.levels++;continue;}
+            if(e.htf_aligned!=null&&x.htf_aligned!=null&&e.htf_aligned!==x.htf_aligned){excluded.context++;continue;}
+            const profile=typeof e.config==='string' ? /^AUTO\s+(\S+)/i.exec(e.config) : null;
+            trades.push({version:x.version,r:rr,profileMismatch:!!profile&&profile[1]!==x.symbol});
+        }
+        return {trades,excluded};
+    }
+
     function renderJournalCompare() {
         const box = document.getElementById('journal-compare');
         if (!box) return;
-        const stats = {};
-        journalRows.forEach(r => {
-            if (r.kind !== 'exit' || r.r_multiple === null || r.r_multiple === undefined) return;
-            const k = rowStrategy(r);
-            const o = stats[k] || (stats[k] = { n: 0, w: 0, r: 0, gw: 0, gl: 0 });
-            o.n++; o.r += r.r_multiple;
-            if (r.r_multiple > 0) { o.w++; o.gw += r.r_multiple; } else if (r.r_multiple < 0) o.gl += -r.r_multiple;
-        });
-        const keys = JOURNAL_STRATEGIES.map(x => x[0]).concat(Object.keys(stats).filter(k => !JOURNAL_STRATEGIES.some(x => x[0] === k)));
-        const rowsHtml = keys.map(k => {
-            const o = stats[k];
-            if (!o) return `<tr><td>${escHtml(strategyShort(k))}</td><td colspan="4" style="color: var(--text-muted);">aucun trade clôturé</td></tr>`;
-            const pf = o.gl > 0 ? (o.gw / o.gl).toFixed(2) : (o.gw > 0 ? '∞' : '--');
-            const rc = o.r > 0 ? 'var(--accent-green)' : (o.r < 0 ? 'var(--accent-red)' : '#fff');
-            return `<tr><td style="font-weight:700;color:#fff;">${escHtml(strategyShort(k))}</td><td>${o.n}</td><td>${Math.round(o.w / o.n * 100)}%</td><td style="color:${rc};">${o.r >= 0 ? '+' : ''}${o.r.toFixed(2)}R</td><td>${pf}</td></tr>`;
+        const summary = rows => {
+            const o={n:0,w:0,r:0,gw:0,gl:0};
+            for(const x of rows){const r=x.r;o.n++;o.r+=r;if(r>0){o.w++;o.gw+=r;}else if(r<0)o.gl-=r;}
+            return o;
+        };
+        const mkRow=(label,o) => {
+            if(!o.n)return `<tr><td>${escHtml(label)}</td><td colspan="4" style="color:var(--text-muted);">aucune clôture</td></tr>`;
+            const pf=o.gl>0?(o.gw/o.gl).toFixed(2):'N/A';
+            const rc=o.r>0?'var(--accent-green)':o.r<0?'var(--accent-red)':'#fff';
+            return `<tr><td style="font-weight:700;color:#fff;">${escHtml(label)}</td><td>${o.n}</td><td>${Math.round(o.w/o.n*100)}%</td><td style="color:${rc};">${o.r>=0?'+':''}${o.r.toFixed(2)}R</td><td>${pf}</td></tr>`;
+        };
+        const table=(title,rows)=>`<table class="log-table" style="width:auto;"><thead><tr><th>${escHtml(title)}</th><th>Trades</th><th>Réussite</th><th>R cumulé</th><th>Profit factor</th></tr></thead><tbody>${rows}</tbody></table>`;
+        const audited=verifiedJournalCompareRows(journalRows);
+        const versions=[['R6.7','Radar R6.7'],['MACD1.8','MACD V1.8'],['MACD2.1','MACD V2.1']];
+        const verHtml=versions.map(([key,label])=>mkRow(label,summary(audited.trades.filter(t=>t.version===key)))).join('');
+        const exclusions=Object.values(audited.excluded).reduce((a,b)=>a+b,0);
+        const profiles=audited.trades.filter(t=>t.profileMismatch).length;
+        const rawRows=journalRows.filter(r=>r.kind==='exit'&&r.r_multiple!==null&&r.r_multiple!==undefined&&r.r_multiple!==''&&typeof r.r_multiple!=='boolean'&&Number.isFinite(Number(r.r_multiple)));
+        const raw=rawRows.map(r=>({family:rowStrategy(r),version:typeof r.version==='string'&&r.version?r.version:'non identifiée',r:Number(r.r_multiple)}));
+        const keys=JOURNAL_STRATEGIES.map(x=>x[0]).concat([...new Set(raw.map(x=>x.family))].filter(k=>!JOURNAL_STRATEGIES.some(x=>x[0]===k)));
+        const legacyHtml=keys.map(k=>mkRow(strategyShort(k)+' · toutes versions',summary(raw.filter(t=>t.family===k)))).join('');
+        const breakdown=[...new Set(raw.map(t=>JSON.stringify([t.family,t.version])))].sort().map(key=>{
+            const [f,v]=JSON.parse(key);return mkRow(strategyShort(f)+' · '+v,summary(raw.filter(t=>t.family===f&&t.version===v)));
         }).join('');
-        box.innerHTML = `<table class="log-table" style="width:auto;"><thead><tr><th>Comparatif</th><th>Trades</th><th>Réussite</th><th>R cumulé</th><th>Profit factor</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
+        const note=`<div style="font-size:11px;color:var(--text-muted);margin:7px 0;line-height:1.5;">${audited.trades.length} clôtures vérifiées (entrée/sortie appariées), ${exclusions} sorties écartées sur ces versions. ${profiles ? profiles+' profils à vérifier. ' : ''}R simulés, avant frais. Les KPI généraux restent historiques.</div>`;
+        const wasOpen=!!box.querySelector('details[open]');
+        box.innerHTML=table('Versions vérifiées',verHtml)+note+
+            `<details${wasOpen?' open':''} style="margin-top:8px;"><summary style="cursor:pointer;color:var(--text-muted);">Historique brut (toutes versions)</summary><div style="margin:5px 0;color:var(--text-muted);font-size:11px;">Non dédoublonné ; ne pas assimiler Radar global à R6.7.</div>`+table('Stratégies cumulées',legacyHtml)+table('Versions historiques',breakdown)+'</details>';
     }
 
     function buildJournalTrades(rows) {
