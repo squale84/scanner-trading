@@ -1724,7 +1724,7 @@
                 <div class="replay-chart-toolbar">
                     <div style="display:flex; align-items:center; gap:10px;">
                         <span style="font-size: 12.5px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px;">CHANDELIERS M5 • CONTEXTE ICT</span>
-                        <span id="rm-chart-source" class="tag-chip" style="font-size: 11.5px; color: var(--accent-green); border-color: rgba(0,224,138,0.3);">🟢 TRADINGVIEW OFFICIEL M5</span>
+                        <span id="rm-chart-source" class="tag-chip" style="font-size: 11.5px; color: var(--accent-green); border-color: rgba(0,224,138,0.3);">SOURCE EN ATTENTE</span>
                     </div>
                     <div style="display:flex; align-items:center; gap:8px;">
                         <a id="rm-tv-direct-link" href="#" target="_blank" class="btn-nav" style="padding: 4px 10px; font-size: 12.5px; text-decoration: none; color: #fff; background: rgba(47, 107, 255, 0.2); border: 1px solid rgba(47, 107, 255, 0.4);" title="Ouvrir sur TradingView">📈 Ouvrir sur TradingView ↗</a>
@@ -1758,7 +1758,7 @@
                         <span id="rm-strip-exit" style="color:#fff; font-weight:700;">--</span>
                     </div>
                     <div style="display:flex; align-items:center; gap:6px; margin-left:auto;">
-                        <span style="color:var(--text-faint); font-size:11.5px; text-transform:uppercase;">MFE Max :</span>
+                        <span style="color:var(--text-faint); font-size:11.5px; text-transform:uppercase;">MFE journal :</span>
                         <span id="rm-strip-bestr" style="color:var(--accent-gold); font-weight:700;">--</span>
                     </div>
                 </div>
@@ -1783,8 +1783,8 @@
                 <!-- SECTION A : CHECKLIST DES RÈGLES ICT -->
                 <div class="coach-section">
                     <div class="coach-section-header">
-                        <span>CHECKLIST RÈGLES ICT 2022</span>
-                        <span style="font-size: 11.5px; color: var(--text-muted);">4 CRITÈRES</span>
+                        <span>PREUVES ICT & CONTEXTE</span>
+                        <span style="font-size: 11.5px; color: var(--text-muted);">AVANT ENTRÉE</span>
                     </div>
                     <div id="rm-checklist-container" style="display:flex; flex-direction:column;">
                         <!-- Rempli dynamiquement -->
@@ -4952,6 +4952,8 @@
     let currentReplayTrade = null;
     let replayChartInstance = null;
     let replayResizeObserver = null;
+    let replayOverlayFrame = 0;
+    let replayRequestSeq = 0;
 
     function openReplayModalByIndex(index) {
         const trade = window._cachedJournalTrades && window._cachedJournalTrades[index];
@@ -4971,8 +4973,8 @@
         const session = e.session || x.session_at_entry || x.session || '--';
         const quality = e.quality || x.quality || '--';
         const grade = e.grade || x.grade || '';
-        const rMult = x.r_multiple !== undefined ? x.r_multiple : null;
-        const bestR = parseNum(x.best_r || e.best_r) || 0;
+        const rMult = parseNum(x.r_multiple);
+        const bestR = parseNum(x.best_r ?? e.best_r);
         const exitStatus = x.status || (trade.isOpen ? 'EN COURS' : '--');
 
         const ep = parseNum(e.entry_price || x.entry_price);
@@ -4980,11 +4982,11 @@
         const tp = parseNum(e.tp_price || x.tp_price);
         const xp = parseNum(x.exit_price || x.last_price);
 
-        const pdZone = e.pd_zone || x.pd_zone || '--';
-        const pdPct = e.pd_pct !== undefined ? e.pd_pct : x.pd_pct;
-        const sweepType = e.sweep_type || x.sweep_type || '--';
-        const sweepLvl = parseNum(e.sweep_lvl || x.sweep_lvl);
-        const htfAligned = e.htf_aligned !== undefined ? e.htf_aligned : x.htf_aligned;
+        const pdZone = e.pd_zone || '--';
+        const pdPct = e.pd_pct;
+        const sweepType = e.sweep_type || '--';
+        const sweepLvl = parseNum(e.sweep_lvl);
+        const htfAligned = e.htf_aligned;
         const autoFiltered = e.auto_filtered || x.auto_filtered;
         const autoReason = e.auto_reason || x.auto_reason;
 
@@ -5032,10 +5034,12 @@
             afRow.style.display = 'none';
         }
 
-        renderCoachAudit({
-            sym, dir, pattern, session, quality, rMult, bestR, exitStatus,
-            pdZone, pdPct, sweepType, sweepLvl, htfAligned, autoFiltered
-        });
+        const auditData = { sym, dir, pattern, session, quality, rMult, bestR, exitStatus,
+            pdZone, pdPct, sweepType, sweepLvl, htfAligned, autoFiltered,
+            strategy: e.strategy || x.strategy || 'RADAR', version: e.version || x.version || 'non identifiée',
+            entryPrice: ep, slPrice: sl, tpPrice: tp, exitPrice: xp,
+            entryTimeSec: replayParseTime(e.time), exitTimeSec: replayParseTime(x.time) };
+        renderCoachAudit(auditData, null);
 
         document.getElementById('replay-modal-overlay').classList.add('open');
 
@@ -5056,12 +5060,15 @@
             entryTime: e.time,
             exitTime: x.time,
             targets: targets,
-            entryTimeSec: e.time ? Math.floor(new Date(e.time + (e.time.endsWith('Z') ? '' : 'Z')).getTime() / 1000) : null,
-            exitTimeSec: x.time ? Math.floor(new Date(x.time + (x.time.endsWith('Z') ? '' : 'Z')).getTime() / 1000) : null
+            entryTimeSec: replayParseTime(e.time),
+            exitTimeSec: replayParseTime(x.time),
+            auditData
         });
     }
 
     function closeReplayModal() {
+        replayRequestSeq++;
+        if(replayOverlayFrame){cancelAnimationFrame(replayOverlayFrame);replayOverlayFrame=0;}
         document.getElementById('replay-modal-overlay').classList.remove('open');
         const container = document.getElementById('replay-chart-container');
         if (container) container.innerHTML = '';
@@ -5075,188 +5082,156 @@
         }
     }
 
-    function renderCoachAudit(data) {
-        const { dir, rMult, bestR, exitStatus, pdZone, pdPct, sweepType, sweepLvl, htfAligned, session } = data;
-        const isBuy = dir === 'BUY';
-        const pdNum = parseFloat(pdPct);
-
-        let score = 0;
-        const items = [];
-
-        // 1. Prise de Liquidité
-        const isInstLiq = ['PDH/PDL', 'ASIA_H/L', 'LONDON_H/L', 'EQH/EQL'].includes(sweepType);
-        if (isInstLiq) {
-            score++;
-            items.push({
-                icon: '✅',
-                title: `Liquidité Institutionnelle Majeure (${sweepType})`,
-                desc: `Balayage ciblé d'un pool interbancaire ${sweepLvl ? 'à ' + formatDisplay(sweepLvl) : ''}.`
-            });
-        } else if (sweepType === 'PIVOT_M5') {
-            score += 0.5;
-            items.push({
-                icon: '⚠️',
-                title: `Liquidité Locale (Pivot M5)`,
-                desc: `Balayage d'un swing M5 interne. Moins puissant qu'un niveau de session (PDH/PDL/Asie).`
-            });
-        } else {
-            items.push({
-                icon: '❌',
-                title: `Absence de Pool de Liquidité Identifié`,
-                desc: `Aucun balayage de liquidité formellement détecté avant l'inversion.`
-            });
+    // Replay : les horodatages du journal sont des instants d'observation, pas des fills vérifiés.
+    function replayParseTime(t) {
+        if(typeof t!=='string'||!t.trim())return null;
+        const v=Date.parse(/Z$|[+-]\d\d:\d\d$/.test(t)?t:t+'Z');
+        return Number.isFinite(v)?Math.floor(v/1000):null;
+    }
+    function replayCleanCandles(candles) {
+        const map=new Map();
+        for(const c of candles){
+            const vals=[c.time,c.open,c.high,c.low,c.close];
+            if(!vals.every(v=>typeof v==='number'&&Number.isFinite(v))||c.low>Math.min(c.open,c.close)||c.high<Math.max(c.open,c.close)||c.low<=0||c.time%300!==0)continue;
+            map.set(c.time,{time:c.time,open:c.open,high:c.high,low:c.low,close:c.close});
         }
-
-        // 2. Loi Premium / Discount
-        const pdOk = (isBuy && (pdZone === 'DISCOUNT' || pdNum < 50)) || (!isBuy && (pdZone === 'PREMIUM' || pdNum >= 50));
-        const pdValStr = !isNaN(pdNum) ? `${pdNum.toFixed(1)}%` : pdZone;
-        if (pdOk) {
-            score++;
-            items.push({
-                icon: '✅',
-                title: isBuy ? `Achat en DISCOUNT (${pdValStr})` : `Vente en PREMIUM (${pdValStr})`,
-                desc: `Conforme à l'algorithme interbancaire : entrée à prix avantageux dans le range.`
-            });
-        } else {
-            items.push({
-                icon: '❌',
-                title: isBuy ? `Achat en PREMIUM (${pdValStr})` : `Vente en DISCOUNT (${pdValStr})`,
-                desc: `Entrée défavorable au-delà de l'équilibre. Risque de correction adverse élevé.`
-            });
+        return [...map.values()].sort((a,b)=>a.time-b.time);
+    }
+    function replayBarAt(candles,t) {
+        return Number.isFinite(t)?candles.findIndex(c=>c.time<=t&&t<c.time+300):-1;
+    }
+    function replayComputeEvidence(candles,d) {
+        const pre=candles.filter(c=>Number.isFinite(d.entryTimeSec)&&c.time+300<=d.entryTimeSec);
+        // FVG de 3 bougies contiguës, connue seulement à la clôture de la 3e.
+        let zones=[];
+        for(let i=2;i<candles.length;i++){
+            const a=candles[i-2],b=candles[i-1],c=candles[i];
+            if(b.time-a.time!==300||c.time-b.time!==300)continue;
+            for(const z of [c.low>a.high?{side:1,lo:a.high,hi:c.low}:null,c.high<a.low?{side:-1,lo:c.high,hi:a.low}:null]){
+                if(!z)continue;
+                const birth=c.time+300;
+                if(!Number.isFinite(d.entryTimeSec)||birth>d.entryTimeSec)continue;
+                const item={...z,birth,start:birth,end:candles[candles.length-1].time,touched:false,filled:false};
+                for(let k=i+1;k<candles.length;k++){
+                    const bar=candles[k];
+                    const overlap=bar.high>=z.lo&&bar.low<=z.hi;
+                    const full=z.side===1?bar.low<=z.lo:bar.high>=z.hi;
+                    if(bar.time+300<=d.entryTimeSec){
+                        if(overlap)item.touched=true;
+                        if(full)item.filled=true;
+                    }
+                    if(full){item.end=bar.time;break;}
+                }
+                if(!item.filled)zones.push(item);
+            }
         }
-
-        // 3. Alignement Flux H1
-        if (htfAligned === true) {
-            score++;
-            items.push({
-                icon: '✅',
-                title: `Flux H1 Aligné (Order Flow Conforme)`,
-                desc: `Position dans le sens de la tendance institutionnelle supérieure.`
-            });
-        } else if (htfAligned === false) {
-            items.push({
-                icon: '❌',
-                title: `H1 non aligné (pas de soutien du flux H1)`,
-                desc: `Le Radar ne voit ni biais H1 ${isBuy ? 'haussier' : 'baissier'} ni zone H1 testée dans le sens du trade : le flux supérieur est neutre ou contraire. Signal sans appui de l'H1, pas forcément à contre-tendance.`
-            });
-        } else {
-            items.push({
-                icon: '⚪',
-                title: `Structure H1 Neutre`,
-                desc: `Le flux de fond supérieur est en consolidation indécise.`
-            });
+        const ep=d.entryPrice;
+        const dist=z=>Number.isFinite(ep)?Math.max(z.lo-ep,ep-z.hi,0):0;
+        zones=[...zones.filter(z=>z.side===1).sort((a,b)=>dist(a)-dist(b)||b.birth-a.birth).slice(0,3),
+               ...zones.filter(z=>z.side===-1).sort((a,b)=>dist(a)-dist(b)||b.birth-a.birth).slice(0,3)];
+        // Pivots 2/2 : utilisation uniquement APRÈS confirmation. Sweep et pivot opposé gelés.
+        let hi=null,lo=null,armed=null,mss=null,wickOnly=false,pivots=0;
+        const buy=d.direction==='BUY', validDirection=buy||d.direction==='SELL';
+        for(let i=0;i<pre.length;i++){
+            const c=pre[i];
+            if(i>0&&c.time-pre[i-1].time!==300){hi=null;lo=null;armed=null;mss=null;wickOnly=false;pivots=0;}
+            if(armed&&i>armed.i){
+                if(buy?c.close>armed.opposite:c.close<armed.opposite){if(!mss)mss={time:c.time,level:armed.opposite};}
+                else if(buy?c.high>armed.opposite:c.low<armed.opposite)wickOnly=true;
+            }
+            if(validDirection&&hi&&lo&&(buy?(c.low<lo.p&&c.close>lo.p):(c.high>hi.p&&c.close<hi.p))){
+                armed={i,time:c.time,level:buy?lo.p:hi.p,opposite:buy?hi.p:lo.p};
+                mss=null;wickOnly=false;
+            }
+            if(i>=4&&pre[i].time-pre[i-4].time===1200&&[1,2,3,4].every(k=>pre[i-k+1].time-pre[i-k].time===300)){
+                const p=pre[i-2],other=[pre[i-4],pre[i-3],pre[i-1],pre[i]];
+                if(other.every(x=>p.high>x.high)){hi={p:p.high,time:p.time};pivots++;}
+                if(other.every(x=>p.low<x.low)){lo={p:p.low,time:p.time};pivots++;}
+            }
         }
-
-        // 4. Timing Killzone
-        const inKz = session && (session.includes('Londres') || session.includes('NY AM'));
-        if (inKz) {
-            score++;
-            items.push({
-                icon: '✅',
-                title: `Timing Killzone (${session})`,
-                desc: `Entrée exécutée pendant la fenêtre de forte injection de liquidité.`
-            });
-        } else {
-            items.push({
-                icon: '❌',
-                title: `Hors Killzone Institutionnelle (${session || 'Hors session'})`,
-                desc: `Risque d'absence de momentum institutionnel et de faux déplacements.`
-            });
+        const risk=Number.isFinite(ep)&&Number.isFinite(d.slPrice)?Math.abs(ep-d.slPrice):0;
+        const full=candles.filter(c=>Number.isFinite(d.entryTimeSec)&&Number.isFinite(d.exitTimeSec)&&c.time>=d.entryTimeSec&&c.time+300<=d.exitTimeSec);
+        // Ne pas extrapoler à partir de la bougie contenant l'ouverture/la clôture.
+        const between=full.filter(c=>c.time>d.entryTimeSec&&c.time+300<d.exitTimeSec);
+        let mfe=null,mae=null;
+        if(risk>0&&validDirection&&between.length){
+            mfe=Math.max(0,...between.map(c=>(buy?c.high-ep:ep-c.low)/risk));
+            mae=Math.max(0,...between.map(c=>(buy?ep-c.low:c.high-ep)/risk));
         }
-
-        // Verdict & Score
-        const scorePill = document.getElementById('rm-audit-score-pill');
-        const verdictEl = document.getElementById('rm-audit-verdict');
-        const displayScore = Math.floor(score * 10) / 10;
-        scorePill.textContent = `${displayScore}/4`;
-
-        if (score >= 3.5) {
-            scorePill.style.color = 'var(--accent-green)';
-            scorePill.style.borderColor = 'var(--accent-green)';
-            verdictEl.textContent = 'Setup A+ Exemplaire';
-            verdictEl.style.color = 'var(--accent-green)';
-        } else if (score >= 2.5) {
-            scorePill.style.color = 'var(--accent-gold)';
-            scorePill.style.borderColor = 'var(--accent-gold)';
-            verdictEl.textContent = 'Setup Standard Validé';
-            verdictEl.style.color = 'var(--accent-gold)';
-        } else {
-            scorePill.style.color = 'var(--accent-red)';
-            scorePill.style.borderColor = 'var(--accent-red)';
-            verdictEl.textContent = 'Prise de Risque Non-Conforme';
-            verdictEl.style.color = 'var(--accent-red)';
-        }
-
-        // Rendu Checklist
-        const chContainer = document.getElementById('rm-checklist-container');
-        chContainer.innerHTML = items.map(it => `
-            <div class="checklist-item">
-                <span class="checklist-icon">${it.icon}</span>
-                <div style="flex:1;">
-                    <div class="checklist-title">${it.title}</div>
-                    <div class="checklist-desc">${it.desc}</div>
-                </div>
-            </div>
-        `).join('');
-
-        // Post-Mortem & Conseil ICT
-        const pmText = document.getElementById('rm-postmortem-text');
-        const pmBadge = document.getElementById('rm-pm-badge');
-        const adviceBox = document.getElementById('rm-advice-box');
-
-        if (exitStatus === 'TP_HIT' || (rMult !== null && rMult > 0)) {
-            pmBadge.textContent = 'VICTOIRE';
-            pmBadge.style.background = 'var(--accent-green-soft)';
-            pmBadge.style.color = 'var(--accent-green)';
-            pmText.className = 'postmortem-box win';
-            pmText.innerHTML = `<strong>Exécution gagnante (+${rMult !== null ? rMult.toFixed(2) : '2.00'}R) :</strong> Le trade a respecté l'acheminement du prix vers le pool de liquidité opposé. La confluence des facteurs institutionnels a permis de protéger le Stop-Loss et d'atteindre la cible avec précision.`;
-            adviceBox.innerHTML = `💡 <strong>Conseil Actionnable ICT :</strong> Maintiens cette rigueur de sélection. Note ce trade comme exemple de setup modèle dans ton journal de trading.`;
-        } else if (exitStatus === 'SL_HIT' && bestR >= 1.0) {
-            pmBadge.textContent = 'RETOURNEMENT (MFE)';
-            pmBadge.style.background = 'rgba(255, 199, 60, 0.15)';
-            pmBadge.style.color = 'var(--accent-gold)';
-            pmText.className = 'postmortem-box loss';
-            pmText.innerHTML = `<strong>Opportunité manquée (Excursion favorable +${bestR.toFixed(2)}R) :</strong> La lecture directionnelle initiale était correcte et le cours a offert plus de +1.0R d'amplitude favorable. Cependant, l'absence de passage du Stop à Break-Even ou de prise partielle sur le premier palier a transformé un trade initialement vert en perte intégrale lors du retournement institutionnel.`;
-            adviceBox.innerHTML = `💡 <strong>Conseil Actionnable ICT :</strong> Règle systématique : Dès que le cours atteint +1R ou absorbe le premier pivot opposé, remonte impérativement ton Stop à Break-Even (prix d'entrée).`;
-        } else if (exitStatus === 'SL_HIT') {
-            pmBadge.textContent = 'PERTE DIRECTE';
-            pmBadge.style.background = 'var(--accent-red-soft)';
-            pmBadge.style.color = 'var(--accent-red)';
-            pmText.className = 'postmortem-box loss';
-
-            const flaws = [];
-            if (!pdOk) flaws.push(`entrée à contre-courant de la zone ${pdZone}`);
-            if (!isInstLiq) flaws.push('absence de vrai balayage de liquidité institutionnelle');
-            if (!inKz) flaws.push('trade exécuté hors Killzone');
-            if (htfAligned === false) flaws.push('pas de soutien du flux H1 (neutre ou contraire)');
-
-            const flawTxt = flaws.length ? flaws.join(', ') : 'invalidation par volatilité de marché';
-            pmText.innerHTML = `<strong>Invalidation rapide :</strong> Le trade n'a jamais développé de momentum favorable (MFE max de ${bestR > 0 ? '+' + bestR.toFixed(2) + 'R' : '0R'}). Faiblesses constatées : <em>${flawTxt}</em>.`;
-            adviceBox.innerHTML = `💡 <strong>Conseil Actionnable ICT :</strong> Ne force jamais un trade si la zone Premium/Discount ou la Killzone ne sont pas validées : la patience est la première qualité d'un trader ICT.`;
-        } else if (exitStatus === 'EXPIRED') {
-            pmBadge.textContent = 'TEMPORISATION';
-            pmBadge.style.background = 'var(--bg-inset)';
-            pmBadge.style.color = 'var(--text-muted)';
-            pmText.className = 'postmortem-box';
-            pmText.innerHTML = `<strong>Sortie automatique (30 bougies M5) :</strong> Le trade n'a touché ni le TP ni le SL dans les 2h30 imparties. Le marché est entré en compression / consolidation horizontale sans direction claire.`;
-            adviceBox.innerHTML = `💡 <strong>Conseil Actionnable ICT :</strong> Clôturer les trades stagnants permet de libérer le capital et d'éviter les pièges de fin de session.`;
-        } else {
-            pmBadge.textContent = 'EN COURS';
-            pmBadge.style.background = 'rgba(47, 107, 255, 0.15)';
-            pmBadge.style.color = 'var(--accent-blue)';
-            pmText.className = 'postmortem-box';
-            pmText.innerHTML = `<strong>Trade actif :</strong> La position est en cours de surveillance. Le cours évolue actuellement avec une excursion favorable maximale observée de +${bestR.toFixed(2)}R.`;
-            adviceBox.innerHTML = `💡 <strong>Conseil Actionnable ICT :</strong> Laisse le plan se dérouler sans couper prématurément avant les cibles définies.`;
-        }
+        return {zones,preCount:pre.length,pivots,sweep:armed,mss,wickOnly,mfe,mae,fullBars:between.length,entryIdx:replayBarAt(candles,d.entryTimeSec),exitIdx:replayBarAt(candles,d.exitTimeSec)};
+    }
+    function renderCoachAudit(data,ev) {
+        const {dir,rMult,bestR,exitStatus,pdZone,pdPct,sweepType,sweepLvl,htfAligned,session}=data;
+        const buy=dir==='BUY',sideKnown=buy||dir==='SELL';
+        const p= pdPct===null||pdPct===undefined||pdPct===''?NaN:Number(pdPct);
+        const items=[];
+        const add=(state,title,desc)=>items.push({state,title,desc});
+        const isMacd=String(data.strategy||'').includes('MACD');
+        if(ev&&ev.preCount>=5&&ev.sweep){
+            add('yes','Sweep M5 observé (Yahoo)', 'Pivot 2/2 confirmé, prise de liquidité à '+formatDisplay(ev.sweep.level)+'. Flux différent du signal TradingView.');
+        }else if(sweepType&&sweepType!=='--'&&Number.isFinite(sweepLvl)){
+            add('info','Sweep déclaré par l’alerte',sweepType+' à '+formatDisplay(sweepLvl)+' ; non confirmé sur le flux d’origine.');
+        }else add('unknown','Sweep non vérifié',ev&&ev.preCount>=5?'Non observé parmi '+ev.preCount+' bougies clôturées avant entrée.':'Historique ou niveau manquant.');
+        if(ev&&ev.mss)add('yes','MSS M5 en clôture (Yahoo)', 'Après sweep : clôture au-delà du pivot opposé '+formatDisplay(ev.mss.level)+'.');
+        else if(ev&&ev.wickOnly)add('no','Mèche sans clôture MSS','Le niveau opposé a été dépassé par la mèche mais pas confirmé en clôture avant entrée dans cette séquence.');
+        else add('unknown','MSS non vérifié',ev&&ev.sweep?'Aucune cassure confirmée après le dernier sweep dans la fenêtre disponible.':'Séquence sweep → pivot opposé → clôture non établie.');
+        const relevant=ev?ev.zones.filter(z=>z.side===(buy?1:-1)):[];const touched=relevant.filter(z=>z.touched);
+        if(ev&&sideKnown&&relevant.length)add(touched.length?'yes':'info','FVG M5 '+(buy?'haussière':'baissière'),touched.length?touched.length+' zone(s) connue(s) et touchée(s) avant entrée.':relevant.length+' zone(s) non comblée(s) affichée(s), contact non démontré.');
+        else add('unknown','FVG M5 / H4 non vérifiée',ev?'Aucune zone locale correspondante retenue. La FVG H4 ne peut pas être déduite des seules M5.':'Aucune bougie réelle exploitable.');
+        let zone=typeof pdZone==='string'?pdZone.toUpperCase():'';
+        if(zone!=='PREMIUM'&&zone!=='DISCOUNT'&&zone!=='EQUILIBRIUM')zone='';
+        if(Number.isFinite(p)&&p===50&&zone)zone='EQUILIBRIUM';
+        if(zone==='EQUILIBRIUM')add('info','Équilibre P/D (50 %)','Pas de prime ni de décote affirmée.');
+        else if(sideKnown&&(zone==='DISCOUNT'||zone==='PREMIUM')){const ok=buy?zone==='DISCOUNT':zone==='PREMIUM';add(ok?'yes':'no','P/D déclaré : '+zone,ok?'Position cohérente avec la zone déclarée.':'Sens contraire à la zone déclarée ; piste à comparer, pas causalité démontrée.');}
+        else add('unknown','Premium/Discount inconnu',Number.isFinite(p)?'Pourcentage '+p.toFixed(1)+'% sans zone explicite ; pas de borne fiable dans le journal.':'Pas de borne de range fiable dans le journal.');
+        if(htfAligned===true)add('info','H1 aligné déclaré','Champ enregistré à l’entrée ; structure HTF d’origine non reconstituée.');
+        else if(htfAligned===false)add('no','H1 non aligné déclaré','Pas de soutien déclaré ; la direction H4 reste à vérifier.');
+        else add('unknown','Contexte H1/H4 inconnu','Ne pas assimiler une donnée absente à une tendance neutre.');
+        const kz=typeof session==='string'&&(/Londres|NY AM/.test(session));
+        if(kz)add('info','Session déclarée : '+session,'Contexte horaire, pas une preuve de qualité.');
+        else if(session&&session!=='--')add('info','Session : '+session,'Hors fenêtre ou autre session ; effet à mesurer, pas un refus automatique.');
+        else add('unknown','Session non renseignée','Pas de conclusion horaire.');
+        const counts=items.reduce((o,i)=>(o[i.state]=(o[i.state]||0)+1,o),{});
+        const score=document.getElementById('rm-audit-score-pill'), verdict=document.getElementById('rm-audit-verdict');
+        score.textContent=(counts.yes||0)+' ✓ · '+(counts.unknown||0)+' ?';
+        score.style.color='var(--text-muted)';score.style.borderColor='var(--border-color)';
+        verdict.textContent=isMacd?'MACD · lecture ICT indicative':'Audit des preuves (flux distinct)';
+        verdict.style.color='var(--text-muted)';
+        const icons={yes:'✓',no:'✕',info:'↗',unknown:'?'};
+        const colors={yes:'var(--accent-green)',no:'var(--accent-red)',info:'var(--accent-blue)',unknown:'var(--text-muted)'};
+        document.getElementById('rm-checklist-container').innerHTML=items.map(it=>`<div class="checklist-item"><span class="checklist-icon" style="color:${colors[it.state]}">${icons[it.state]}</span><div style="flex:1;"><div class="checklist-title">${escHtml(it.title)}</div><div class="checklist-desc">${escHtml(it.desc)}</div></div></div>`).join('');
+        const pm=document.getElementById('rm-postmortem-text'),badge=document.getElementById('rm-pm-badge'),advice=document.getElementById('rm-advice-box');
+        const result=Number.isFinite(rMult)?(rMult>=0?'+':'')+rMult.toFixed(2)+'R':'résultat inconnu';
+        badge.textContent=exitStatus==='TP_HIT'?'TP JOURNAL':exitStatus==='SL_HIT'?'SL JOURNAL':exitStatus==='EXPIRED'?'EXPIRATION':exitStatus||'INCONNU';
+        badge.style.color=Number.isFinite(rMult)&&rMult!==0?(rMult>0?'var(--accent-green)':'var(--accent-red)'):'var(--text-muted)';
+        badge.style.background='var(--bg-inset)';pm.className='postmortem-box';
+        const facts=[(data.version||'Version inconnue')+' · '+result+' · sortie '+(exitStatus||'non renseignée')+'.'];
+        if(Number.isFinite(bestR))facts.push('MFE enregistré par le scanner : +'+bestR.toFixed(2)+'R (mesures successives, pas forcément le maximum intrabar).');
+        if(ev&&Number.isFinite(ev.mfe))facts.push('Flux Yahoo, '+ev.fullBars+' bougies entièrement comprises entre réception d’entrée et sortie : excursion +'+ev.mfe.toFixed(2)+'R / −'+ev.mae.toFixed(2)+'R. Les bougies limites sont exclues.');
+        else facts.push('Trajectoire intratrade non vérifiable sur barres complètes.');
+        if(exitStatus==='SL_HIT'&&(Number.isFinite(bestR)&&bestR>=1||ev&&Number.isFinite(ev.mfe)&&ev.mfe>=1))facts.push('Excursion ≥1R avant perte : comparer une règle de gestion à la référence, sans présumer qu’elle améliore le PF.');
+        if(exitStatus==='EXPIRED')facts.push('Expiration constatée dans le journal ; durée exacte et compression à vérifier, pas déduites du motif.');
+        if(exitStatus==='TP_HIT'&&(counts.no||counts.unknown))facts.push('Objectif atteint selon journal, mais le gain ne valide pas les critères ICT manquants.');
+        pm.textContent=facts.join(' ');
+        const flaws=items.filter(x=>x.state==='no').map(x=>x.title);
+        const proposal=flaws.length?'À tester en priorité : '+flaws[0]+'. Comparer avec d’autres trades du même module/régime.':'Aucune faiblesse causale démontrée. Compléter les preuves absentes avant de modifier les règles.';
+        advice.textContent='Piste d’audit : '+proposal;
     }
 
     async function fetchAndRenderReplayCandles(sym, tradeData) {
+        const requestSeq = ++replayRequestSeq;
         currentReplayTrade = { sym, tradeData };
         const loading = document.getElementById('replay-chart-loading');
         const loadingText = document.getElementById('replay-chart-loading-text');
         const sourceEl = document.getElementById('rm-chart-source');
         if (loading) loading.style.display = 'flex';
-        if (loadingText) loadingText.textContent = 'Chargement des chandeliers M5 & position TradingView...';
+        if (loadingText) loadingText.textContent = 'Chargement des bougies M5 réelles...';
+        if (sourceEl) { sourceEl.textContent='SOURCE EN ATTENTE'; sourceEl.style.color='var(--text-muted)'; }
+        if (replayOverlayFrame) { cancelAnimationFrame(replayOverlayFrame); replayOverlayFrame=0; }
+        if(replayResizeObserver){replayResizeObserver.disconnect();replayResizeObserver=null;}
+        if(replayChartInstance){try{replayChartInstance.remove();}catch(e){}replayChartInstance=null;}
+        const rc = document.getElementById('replay-chart-container'); if(rc)rc.innerHTML='';
+        if (tradeData.auditData) renderCoachAudit(tradeData.auditData,null);
 
         // Mise à jour immédiate du bandeau de niveaux
         const epEl = document.getElementById('rm-strip-entry');
@@ -5323,30 +5298,36 @@
                 if (v !== '' && v !== null && v !== undefined && isFinite(Number(v))) params.set(cle, v);
             });
             const resp = await fetch('/api/candles?' + params.toString());
+            if (requestSeq !== replayRequestSeq) return;
             if (!resp.ok) {
                 if (loadingText) loadingText.textContent = `Bougies indisponibles (erreur ${resp.status}).`;
                 return;
             }
             const data = await resp.json();
 
-            if (data.status === 'success' && data.candles && data.candles.length > 0) {
+            if (requestSeq !== replayRequestSeq) return;
+            if (data.status === 'success' && data.source === 'yfinance' && Array.isArray(data.candles) && data.candles.length > 0) {
+                const candles = replayCleanCandles(data.candles);
+                if(candles.length < 3) {
+                    if(loadingText) loadingText.textContent='Données OHLC insuffisantes pour un audit.';
+                    return;
+                }
                 if (loading) loading.style.display = 'none';
                 if (sourceEl) {
-                    if (data.source === 'yfinance') {
-                        sourceEl.textContent = '🟢 BOUGIES RÉELLES M5';
-                        sourceEl.style.color = 'var(--accent-green)';
-                        sourceEl.style.borderColor = 'rgba(0,224,138,0.3)';
-                    } else {
-                        sourceEl.textContent = '🔵 MODÉLISATION CANDLESTICKS ICT M5';
-                        sourceEl.style.color = '#60a5fa';
-                        sourceEl.style.borderColor = 'rgba(96,165,250,0.3)';
-                    }
+                    sourceEl.textContent = '🟢 YAHOO FINANCE M5 · FLUX DIFFÉRENT DE TRADINGVIEW';
+                    sourceEl.style.color = 'var(--accent-green)';
+                    sourceEl.style.borderColor = 'rgba(0,224,138,0.3)';
                 }
-                renderReplayChart(data.candles, tradeData);
+                const evidence = replayComputeEvidence(candles, tradeData);
+                if (tradeData.auditData) renderCoachAudit(tradeData.auditData,evidence);
+                renderReplayChart(candles, tradeData,evidence);
             } else {
-                if (loadingText) loadingText.textContent = 'Chandelier introuvable pour ce trade.';
+                if (sourceEl) { sourceEl.textContent = '⚪ AUCUNE BOUGIE RÉELLE DISPONIBLE'; sourceEl.style.color='var(--text-muted)'; }
+                if (loadingText) loadingText.textContent = 'Historique réel indisponible. Aucun graphique inventé : ouvre TradingView pour contrôler ce trade.';
+                if (tradeData.auditData) renderCoachAudit(tradeData.auditData,null);
             }
         } catch (e) {
+            if (requestSeq !== replayRequestSeq) return;
             console.error('Erreur chargement bougies replay:', e);
             if (loadingText) loadingText.textContent = 'Erreur réseau lors de la récupération des bougies.';
         }
@@ -5362,358 +5343,91 @@
         fetchAndRenderReplayCandles(sym, tradeData);
     }
 
-    function renderReplayChart(candles, tradeData) {
-        const container = document.getElementById('replay-chart-container');
-        if (!container) return;
-        container.innerHTML = '';
-
-        if (typeof LightweightCharts !== 'undefined') {
-            if (replayChartInstance) {
-                try { replayChartInstance.remove(); } catch (e) {}
-                replayChartInstance = null;
-            }
-            if (replayResizeObserver) {
-                replayResizeObserver.disconnect();
-                replayResizeObserver = null;
-            }
-
-            const chart = LightweightCharts.createChart(container, {
-                width: container.clientWidth || 800,
-                height: container.clientHeight || 500,
-                layout: {
-                    background: { type: 'solid', color: '#07090e' },
-                    textColor: '#94a3b8',
-                    fontSize: 11,
-                    fontFamily: 'JetBrains Mono, monospace',
-                },
-                grid: {
-                    vertLines: { color: 'rgba(30, 41, 59, 0.45)' },
-                    horzLines: { color: 'rgba(30, 41, 59, 0.45)' },
-                },
-                crosshair: {
-                    mode: LightweightCharts.CrosshairMode.Normal,
-                },
-                rightPriceScale: {
-                    borderColor: '#1e293b',
-                    scaleMargins: {
-                        top: 0.08,
-                        bottom: 0.16,
-                    },
-                },
-                timeScale: {
-                    borderColor: '#1e293b',
-                    timeVisible: true,
-                    secondsVisible: false,
-                },
-            });
-
-            const candleSeries = chart.addCandlestickSeries({
-                upColor: '#089981',
-                downColor: '#f23645',
-                borderVisible: false,
-                wickUpColor: '#089981',
-                wickDownColor: '#f23645',
-            });
-
-            candleSeries.setData(candles);
-
-            // Série Volume histogramme sous les chandeliers
-            try {
-                const volumeSeries = chart.addHistogramSeries({
-                    priceFormat: { type: 'volume' },
-                    priceScaleId: '',
-                    scaleMargins: {
-                        top: 0.82,
-                        bottom: 0,
-                    },
-                });
-                volumeSeries.setData(candles.map(c => ({
-                    time: c.time,
-                    value: c.volume || 100,
-                    color: c.close >= c.open ? 'rgba(8, 153, 129, 0.22)' : 'rgba(242, 54, 69, 0.22)'
-                })));
-            } catch (err) {}
-
-            // Niveaux de prix style Outil Position Long/Short TradingView
-            const ep = tradeData.entryPrice;
-            const sl = tradeData.slPrice;
-            const tp = tradeData.tpPrice;
-            const isBuy = tradeData.direction === 'BUY';
-            const risk = (ep && sl) ? Math.abs(ep - sl) : null;
-
-            if (ep) {
-                candleSeries.createPriceLine({
-                    price: ep,
-                    color: '#38bdf8',
-                    lineWidth: 2,
-                    lineStyle: LightweightCharts.LineStyle.Solid,
-                    axisLabelVisible: true,
-                    title: 'ENTRÉE ' + (tradeData.direction || '') + ' ' + formatDisplay(ep),
-                });
-            }
-            if (sl) {
-                candleSeries.createPriceLine({
-                    price: sl,
-                    color: '#f23645',
-                    lineWidth: 2,
-                    lineStyle: LightweightCharts.LineStyle.Dashed,
-                    axisLabelVisible: true,
-                    title: 'STOP LOSS ' + formatDisplay(sl) + ' (-1.00R)',
-                });
-            }
-            if (tp) {
-                const tpR = (risk && risk > 0) ? (Math.abs(tp - ep) / risk).toFixed(2) : '2.00';
-                candleSeries.createPriceLine({
-                    price: tp,
-                    color: '#089981',
-                    lineWidth: 2,
-                    lineStyle: LightweightCharts.LineStyle.Dashed,
-                    axisLabelVisible: true,
-                    title: 'TAKE PROFIT ' + formatDisplay(tp) + ' (+' + tpR + 'R)',
-                });
-            }
-
-            // Targets additionnelles / Cibles
-            if (Array.isArray(tradeData.targets) && tradeData.targets.length > 0) {
-                tradeData.targets.forEach((t, i) => {
-                    const tPrice = parseNum(t);
-                    if (tPrice && tPrice !== tp) {
-                        const tR = (risk && risk > 0) ? (Math.abs(tPrice - ep) / risk).toFixed(2) : (i + 1).toFixed(1);
-                        candleSeries.createPriceLine({
-                            price: tPrice,
-                            color: '#eab308',
-                            lineWidth: 1.5,
-                            lineStyle: LightweightCharts.LineStyle.Dotted,
-                            axisLabelVisible: true,
-                            title: 'CIBLE T' + (i + 1) + ' ' + formatDisplay(tPrice) + ' (+' + tR + 'R)',
-                        });
-                    }
-                });
-            } else if (risk && risk > 0 && tp) {
-                // Si pas de liste de cibles partielles, afficher le palier T1 à 1R (Break-Even)
-                const t1Price = isBuy ? (ep + risk) : (ep - risk);
-                if (Math.abs(t1Price - tp) > risk * 0.25) {
-                    candleSeries.createPriceLine({
-                        price: t1Price,
-                        color: '#eab308',
-                        lineWidth: 1.5,
-                        lineStyle: LightweightCharts.LineStyle.Dotted,
-                        axisLabelVisible: true,
-                        title: 'PALIER T1 ' + formatDisplay(t1Price) + ' (+1.00R / BE)',
-                    });
-                }
-            }
-
-            if (tradeData.sweepLvl) {
-                candleSeries.createPriceLine({
-                    price: tradeData.sweepLvl,
-                    color: '#fbbf24',
-                    lineWidth: 1,
-                    lineStyle: LightweightCharts.LineStyle.Dotted,
-                    axisLabelVisible: true,
-                    title: 'LIQUIDITÉ ' + (tradeData.sweepType || 'SWEEP') + ' ' + formatDisplay(tradeData.sweepLvl),
-                });
-            }
-
-            // Marqueurs sur chandeliers (Markers)
-            const markers = [];
-            let entryIdx = Math.min(30, Math.floor(candles.length / 3));
-            if (tradeData.entryTimeSec) {
-                const found = candles.findIndex(c => Math.abs(c.time - tradeData.entryTimeSec) <= 300);
-                if (found !== -1) entryIdx = found;
-            }
-
-            let exitIdx = candles.length - 1;
-            if (tradeData.exitTimeSec) {
-                const found = candles.findIndex(c => Math.abs(c.time - tradeData.exitTimeSec) <= 300);
-                if (found !== -1) exitIdx = found;
-            }
-
-            if (candles[entryIdx]) {
-                markers.push({
-                    time: candles[entryIdx].time,
-                    position: tradeData.direction === 'BUY' ? 'belowBar' : 'aboveBar',
-                    color: tradeData.direction === 'BUY' ? '#089981' : '#f23645',
-                    shape: tradeData.direction === 'BUY' ? 'arrowUp' : 'arrowDown',
-                    text: '▶ ENTRÉE ' + tradeData.direction,
-                });
-            }
-
-            // Marqueur MFE Peak
-            if (tradeData.bestR && tradeData.bestR > 0) {
-                let peakIdx = entryIdx;
-                let bestDiff = 0;
-                const ep = tradeData.entryPrice || candles[entryIdx]?.close || 0;
-                const isBuy = tradeData.direction === 'BUY';
-                for (let i = entryIdx; i <= exitIdx; i++) {
-                    const diff = isBuy ? (candles[i].high - ep) : (ep - candles[i].low);
-                    if (diff > bestDiff) {
-                        bestDiff = diff;
-                        peakIdx = i;
-                    }
-                }
-                if (candles[peakIdx] && peakIdx !== entryIdx && peakIdx !== exitIdx) {
-                    markers.push({
-                        time: candles[peakIdx].time,
-                        position: isBuy ? 'aboveBar' : 'belowBar',
-                        color: '#ffc73c',
-                        shape: 'circle',
-                        text: '⭐ MFE +' + tradeData.bestR.toFixed(2) + 'R',
-                    });
-                }
-            }
-
-            // Marqueur de sortie
-            if (candles[exitIdx] && tradeData.exitStatus) {
-                const isTP = tradeData.exitStatus === 'TP_HIT';
-                const isSL = tradeData.exitStatus === 'SL_HIT';
-                const icon = isTP ? '🎯 TP' : (isSL ? '🛑 SL' : '⏱ EXP');
-                const rTxt = tradeData.rMultiple !== null && tradeData.rMultiple !== undefined ? ` (${tradeData.rMultiple >= 0 ? '+' : ''}${tradeData.rMultiple.toFixed(2)}R)` : '';
-                markers.push({
-                    time: candles[exitIdx].time,
-                    position: isTP ? 'aboveBar' : 'belowBar',
-                    color: isTP ? '#089981' : (isSL ? '#f23645' : '#94a3b8'),
-                    shape: 'square',
-                    text: `${icon} ATTEINT${rTxt}`,
-                });
-            }
-
-            markers.sort((a, b) => a.time - b.time);
-            candleSeries.setMarkers(markers);
-            chart.timeScale().fitContent();
-
-            replayChartInstance = chart;
-
-            replayResizeObserver = new ResizeObserver(() => {
-                if (chart && container) {
-                    chart.applyOptions({
-                        width: container.clientWidth,
-                        height: container.clientHeight
-                    });
-                }
-            });
-            replayResizeObserver.observe(container);
-
-        } else {
-            renderCanvasFallbackChart(container, candles, tradeData);
+    function renderReplayChart(candles, tradeData, evidence) {
+        const container=document.getElementById('replay-chart-container');
+        if(!container)return;
+        if(replayOverlayFrame){cancelAnimationFrame(replayOverlayFrame);replayOverlayFrame=0;}
+        if(replayResizeObserver){replayResizeObserver.disconnect();replayResizeObserver=null;}
+        if(replayChartInstance){try{replayChartInstance.remove();}catch(e){}replayChartInstance=null;}
+        container.innerHTML='';
+        if(typeof LightweightCharts==='undefined') {
+            container.textContent='Graphique indisponible. Ouvre TradingView pour la lecture visuelle ; les preuves calculées restent affichées.';
+            return;
         }
-    }
-
-    function renderCanvasFallbackChart(container, candles, tradeData) {
-        container.innerHTML = '';
-        const canvas = document.createElement('canvas');
-        canvas.width = container.clientWidth || 800;
-        canvas.height = container.clientHeight || 500;
-        canvas.style.width = '100%';
-        canvas.style.height = '100%';
-        canvas.style.display = 'block';
-        container.appendChild(canvas);
-
-        const ctx = canvas.getContext('2d');
-        if (!ctx || !candles || candles.length === 0) return;
-
-        const w = canvas.width;
-        const h = canvas.height;
-        const padT = 30, padB = 40, padL = 40, padR = 80;
-        const plotW = w - padL - padR;
-        const plotH = h - padT - padB;
-
-        let minP = Infinity, maxP = -Infinity;
-        candles.forEach(c => {
-            if (c.low < minP) minP = c.low;
-            if (c.high > maxP) maxP = c.high;
+        container.style.position='relative';
+        const chart=LightweightCharts.createChart(container,{
+            width:container.clientWidth||800,height:container.clientHeight||500,
+            layout:{background:{type:'solid',color:'#f8fafc'},textColor:'#334155',fontSize:12},
+            grid:{vertLines:{color:'rgba(100,116,139,.10)'},horzLines:{color:'rgba(100,116,139,.13)'}},
+            crosshair:{mode:LightweightCharts.CrosshairMode.Normal},
+            rightPriceScale:{borderColor:'#cbd5e1',scaleMargins:{top:.10,bottom:.10}},
+            timeScale:{borderColor:'#cbd5e1',timeVisible:true,secondsVisible:false}
         });
-
-        [tradeData.entryPrice, tradeData.slPrice, tradeData.tpPrice, tradeData.sweepLvl].forEach(p => {
-            if (p && p > 0) {
-                if (p < minP) minP = p;
-                if (p > maxP) maxP = p;
+        const series=chart.addCandlestickSeries({upColor:'#26a69a',downColor:'#ef5350',borderVisible:false,wickUpColor:'#26a69a',wickDownColor:'#ef5350'});
+        series.setData(candles);
+        // Le flux Yahoo (Forex notamment) ne fournit pas nécessairement de volume réel : aucun histogramme fictif.
+        const ep=tradeData.entryPrice,sl=tradeData.slPrice,tp=tradeData.tpPrice,buy=tradeData.direction==='BUY';
+        const risk=Number.isFinite(ep)&&Number.isFinite(sl)?Math.abs(ep-sl):0;
+        function level(price,color,title,style) {
+            if(Number.isFinite(price)&&price>0)series.createPriceLine({price,color,lineWidth:1,lineStyle:style,axisLabelVisible:true,title});
+        }
+        level(ep,'#38bdf8','ENTRÉE JOURNAL',LightweightCharts.LineStyle.Solid);
+        level(sl,'#ef5350','SL JOURNAL',LightweightCharts.LineStyle.Dashed);
+        level(tp,'#26a69a','TP JOURNAL',LightweightCharts.LineStyle.Dashed);
+        for(const [i,t] of (Array.isArray(tradeData.targets)?tradeData.targets:[]).entries()){
+            const v=parseNum(t); if(v!==tp)level(v,'#d7ad4a','T'+(i+1)+' DÉCLARÉ',LightweightCharts.LineStyle.Dotted);
+        }
+        const ev=evidence||replayComputeEvidence(candles,tradeData),markers=[];
+        if(ev.entryIdx>=0)markers.push({time:candles[ev.entryIdx].time,position:buy?'belowBar':'aboveBar',color:'#38bdf8',shape:buy?'arrowUp':'arrowDown',text:'ENTRÉE JOURNAL'});
+        if(ev.exitIdx>=0&&tradeData.exitStatus&&tradeData.exitStatus!=='EN COURS')markers.push({time:candles[ev.exitIdx].time,position:buy?'aboveBar':'belowBar',color:tradeData.exitStatus==='TP_HIT'?'#26a69a':tradeData.exitStatus==='SL_HIT'?'#ef5350':'#b9c3d1',shape:'square',text:tradeData.exitStatus+' · JOURNAL'});
+        if(ev.sweep){
+            level(ev.sweep.level,'#e5bf65','LIQUIDITÉ M5 OBSERVÉE',LightweightCharts.LineStyle.Dotted);
+            markers.push({time:ev.sweep.time,position:buy?'belowBar':'aboveBar',color:'#e5bf65',shape:'circle',text:'SWEEP M5'});
+        }
+        if(ev.mss){
+            markers.push({time:ev.mss.time,position:buy?'belowBar':'aboveBar',color:buy?'#26a69a':'#ef5350',shape:buy?'arrowUp':'arrowDown',text:'MSS CLÔTURE'});
+            level(ev.mss.level,'#8bbcf5','PIVOT MSS',LightweightCharts.LineStyle.Dotted);
+        }
+        markers.sort((a,b)=>a.time-b.time);series.setMarkers(markers);chart.timeScale().fitContent();
+        replayChartInstance=chart;
+        // Zones rectangulaires précises en prix/temps, comme repères TradingView, sans recouvrir les bougies.
+        const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+        svg.setAttribute('aria-hidden','true');
+        Object.assign(svg.style,{position:'absolute',inset:'0',width:'100%',height:'100%',pointerEvents:'none',zIndex:'3',overflow:'hidden'});
+        container.appendChild(svg);
+        const ns='http://www.w3.org/2000/svg';
+        const add=(name,attrs,txt)=>{const e=document.createElementNS(ns,name);Object.entries(attrs).forEach(([k,v])=>e.setAttribute(k,String(v)));if(txt)e.textContent=txt;svg.appendChild(e);};
+        let lastSignature='';
+        function drawOverlay(){
+            if(replayChartInstance!==chart||!container.isConnected){replayOverlayFrame=0;return;}
+            const width=container.clientWidth,height=container.clientHeight,ts=chart.timeScale();
+            // Quantifier les coordonnées; ne redessiner que lors d'un changement d'échelle ou de fenêtre.
+            const px=t=>t==null?null:ts.timeToCoordinate(t);
+            const py=v=>Number.isFinite(v)?series.priceToCoordinate(v):null;
+            const xe=ev.entryIdx>=0?px(candles[ev.entryIdx].time):null,xx=ev.exitIdx>=0?px(candles[ev.exitIdx].time):null;
+            const coord=ev.zones.map(z=>[px(z.start),px(z.end),py(z.hi),py(z.lo)]);
+            const signature=JSON.stringify([width,height,xe,xx,py(ep),py(sl),py(tp),coord]);
+            if(signature!==lastSignature){
+                lastSignature=signature;svg.replaceChildren();
+                let plotWidth=Math.max(0,width-72);
+                try{plotWidth=ts.width();}catch(e){}
+                const plotHeight=height-28;
+                const rect=(xa,xb,ya,yb,fill,stroke,label)=>{
+                    if(![xa,xb,ya,yb].every(v=>typeof v==='number'&&Number.isFinite(v)))return;
+                    const x=Math.max(0,Math.min(xa,xb)),maxX=Math.min(plotWidth,Math.max(xa,xb));
+                    const y=Math.max(0,Math.min(ya,yb)),maxY=Math.min(plotHeight,Math.max(ya,yb));
+                    if(maxX<=x||maxY<=y)return;
+                    add('rect',{x,y,width:maxX-x,height:maxY-y,fill,stroke,'stroke-width':.7});
+                    if(label&&maxX-x>65&&maxY-y>=12)add('text',{x:x+5,y:y+11,fill:stroke,'font-size':10,'font-family':'sans-serif'},label);
+                };
+                if(xe!==null&&xx!==null&&risk>0){rect(xe,xx,py(ep),py(tp),'rgba(38,166,154,0.12)','#26a69a','');rect(xe,xx,py(ep),py(sl),'rgba(239,83,80,0.11)','#ef5350','');}
+                ev.zones.forEach((z,i)=>{const [xa,xb,ya,yb]=coord[i];rect(xa,xb,ya,yb,z.side===1?'rgba(234,179,8,.13)':'rgba(239,83,80,.11)',z.side===1?'#b77908':'#b45342',z.side===1?'FVG BUY M5':'FVG SELL M5');});
             }
-        });
-
-        const pRange = (maxP - minP) || 1;
-        const toY = p => padT + (maxP - p) / pRange * plotH;
-        const n = candles.length;
-        const barW = Math.max(2, (plotW / n) * 0.7);
-
-        ctx.fillStyle = '#07090e';
-        ctx.fillRect(0, 0, w, h);
-
-        ctx.strokeStyle = 'rgba(30, 41, 59, 0.4)';
-        ctx.lineWidth = 1;
-        for (let i = 0; i <= 5; i++) {
-            const y = padT + (plotH / 5) * i;
-            ctx.beginPath();
-            ctx.moveTo(padL, y);
-            ctx.lineTo(w - padR, y);
-            ctx.stroke();
-
-            const pVal = maxP - (pRange / 5) * i;
-            ctx.fillStyle = '#64748b';
-            ctx.font = '10px JetBrains Mono, monospace';
-            ctx.textAlign = 'left';
-            ctx.fillText(pVal.toFixed(2), w - padR + 6, y + 3);
+            replayOverlayFrame=requestAnimationFrame(drawOverlay);
         }
-
-        function drawLevel(price, color, label, dashed = true) {
-            if (!price || price <= 0) return;
-            const y = toY(price);
-            ctx.save();
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 1.5;
-            if (dashed) ctx.setLineDash([5, 4]);
-            ctx.beginPath();
-            ctx.moveTo(padL, y);
-            ctx.lineTo(w - padR, y);
-            ctx.stroke();
-            ctx.fillStyle = color;
-            ctx.font = '10.5px Inter, sans-serif';
-            ctx.fillText(label + ' ' + formatDisplay(price), w - padR + 6, y - 4);
-            ctx.restore();
-        }
-
-        drawLevel(tradeData.tpPrice, '#089981', 'TP');
-        drawLevel(tradeData.entryPrice, '#38bdf8', 'ENTRÉE', false);
-        drawLevel(tradeData.slPrice, '#f23645', 'SL');
-        drawLevel(tradeData.sweepLvl, '#ffd700', 'LIQ ' + (tradeData.sweepType || ''));
-
-        candles.forEach((c, i) => {
-            const x = padL + (i + 0.5) * (plotW / n);
-            const yOpen = toY(c.open);
-            const yClose = toY(c.close);
-            const yHigh = toY(c.high);
-            const yLow = toY(c.low);
-            const isUp = c.close >= c.open;
-            const color = isUp ? '#089981' : '#f23645';
-
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 1.2;
-            ctx.beginPath();
-            ctx.moveTo(x, yHigh);
-            ctx.lineTo(x, yLow);
-            ctx.stroke();
-
-            ctx.fillStyle = color;
-            const topY = Math.min(yOpen, yClose);
-            const bH = Math.max(2, Math.abs(yClose - yOpen));
-            ctx.fillRect(x - barW / 2, topY, barW, bH);
-        });
-
-        let entryIdx = Math.min(30, Math.floor(n / 3));
-        const xEntry = padL + (entryIdx + 0.5) * (plotW / n);
-        const yEntry = toY(tradeData.entryPrice || candles[entryIdx]?.close || 0);
-
-        ctx.fillStyle = '#38bdf8';
-        ctx.font = 'bold 11px Inter, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('▶ ENTRÉE ' + (tradeData.direction || ''), xEntry, yEntry - 14);
-
-        const exitIdx = n - 1;
-        const xExit = padL + (exitIdx + 0.5) * (plotW / n);
-        const yExit = toY(tradeData.exitPrice || candles[exitIdx]?.close || 0);
-        const isTP = tradeData.exitStatus === 'TP_HIT';
-        ctx.fillStyle = isTP ? '#089981' : '#f23645';
-        ctx.fillText((isTP ? '🎯 TP' : '🛑 SL') + ' (' + (tradeData.rMultiple !== null && tradeData.rMultiple !== undefined ? tradeData.rMultiple.toFixed(2) + 'R' : '') + ')', xExit, yExit - 14);
+        drawOverlay();
+        replayResizeObserver=new ResizeObserver(()=>{if(replayChartInstance===chart)chart.applyOptions({width:container.clientWidth,height:container.clientHeight});});
+        replayResizeObserver.observe(container);
     }
 
     /* ===================== WEBSOCKET ===================== */
