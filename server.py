@@ -1701,6 +1701,9 @@ async def receive_webhook(request: Request):
             print(f"❌ Erreur lecture payload webhook : {e}")
             return JSONResponse(status_code=400, content={"error": "JSON invalide"})
 
+    if isinstance(data, dict) and data.get("schema") == "atlas.v48.audit.1":
+        return JSONResponse(status_code=422, content={"error": "V48 observation: utiliser /webhook/v48"})
+
     _sync_storage()
     symbol_recu = data.get("symbol", "UNKNOWN").upper()
     symbol = _symbole_canonique(symbol_recu)
@@ -1817,3 +1820,7 @@ async def websocket_endpoint(websocket: WebSocket):
                 await websocket.send_text("pong")
     except (WebSocketDisconnect, Exception):
         manager.disconnect(websocket)
+
+# V48 observation : route autonome, sans dépendance au routeur legacy.
+import atlas_v48
+atlas_v48.register(app, lambda req: bool(_reset_secret()) and _admin_session_valid(req))
