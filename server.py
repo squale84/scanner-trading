@@ -1824,3 +1824,7 @@ async def websocket_endpoint(websocket: WebSocket):
 # V48 observation : route autonome, sans dépendance au routeur legacy.
 import atlas_v48
 atlas_v48.register(app, lambda req: bool(_reset_secret()) and _admin_session_valid(req))
+
+# NAS100 observation isolated from Gold and legacy routes.
+import atlas_v48_nas
+atlas_v48_nas.register(app, lambda req: bool(_reset_secret()) and _admin_session_valid(req))
