@@ -1266,6 +1266,19 @@
 
     #sonar-frame { display:block; width:100%; min-height:310px; border:0; background:#060e17; }
     @media(max-width:600px){.scanner-markets{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+    .card[data-v48="buy"] {outline:2px dashed #67f1a0;outline-offset:-5px;}
+    .card[data-v48="sell"] {outline:2px dashed #ff829b;outline-offset:-5px;}
+    .v48-radar-badges:empty {display:none;}
+    .v48-radar-badges {display:flex;flex-wrap:wrap;gap:6px;margin:6px 0;}
+    .v48-radar-button {font:700 12px var(--font-mono);background:#10242e;color:#67f1a0;border:1px dashed currentColor;border-radius:6px;padding:7px;cursor:pointer;}
+    .v48-radar-button.sell {color:#ff829b;}
+    #v48-radar-status {font-size:12px;color:var(--text-muted);padding:4px 8px;}
+    #v48-detail {background:#0d202d;color:#e4f0f4;border:1px solid #47737c;border-radius:14px;width:min(560px,calc(100% - 24px));max-height:85vh;overflow:auto;padding:16px;}
+    #v48-detail::backdrop {background:#030b13b8;}
+    #v48-detail header {display:flex;justify-content:space-between;align-items:center;gap:8px;}
+    #v48-detail p {margin:8px 0;overflow-wrap:anywhere;}
+    .v48-detail-line{font-size:13px;border-top:1px solid #233d49;padding-top:5px;}
 </style>
 </head>
 <body>
@@ -1316,6 +1329,7 @@
         <button type="button" class="scan-market" data-scanner-market="forex" aria-pressed="false" onclick="setScannerMarket('forex')"><b>Forex</b><span>Aucun écho récent</span></button>
         <button type="button" class="scan-market" data-scanner-market="crypto" aria-pressed="false" onclick="setScannerMarket('crypto')"><b>Crypto</b><span>Aucun écho récent</span></button>
     </div>
+    <p id="v48-radar-status" role="status">V48 observation · chargement…</p>
     <details class="scanner-sonar" id="scanner-sonar" open>
         <summary>Sonar <span>Lecture seule · cliquer pour replier ou ouvrir</span></summary>
         <iframe id="sonar-frame" title="Sonar du Scanner en lecture seule" referrerpolicy="no-referrer"></iframe>
@@ -1825,6 +1839,10 @@
         </div>
     </div>
 </div>
+
+<dialog id="v48-detail" aria-labelledby="v48-detail-title">
+<header><h3 id="v48-detail-title">Signal V48</h3><button type="button" class="btn-modal-close" onclick="document.getElementById('v48-detail').close()" aria-label="Fermer">✕</button></header>
+<div id="v48-detail-body"></div></dialog>
 
 <!-- CHART MODAL -->
 <div class="modal-overlay" id="chart-modal-overlay" onclick="if(event.target===this) closeChartModal()">
@@ -3199,6 +3217,128 @@
         chartAutoOpen = document.getElementById('auto-chart-toggle').checked;
     }
 
+    // V48 Observation : projection privée en lecture seule, sans journal legacy ni ordres.
+    const v48Routes = [
+        {key:'gold',sym:'GOLD',market:'commodity',symbol:'FOREXCOM:XAUUSD',version:'V48_ATLAS_H4_GUARD_01',path:'/api/v48/status',page:'/atlas-v48',prefix:'GOLD_M5_H4_GUARD_01_EMA_RR3.2_FROM',modules:['BASE','PREP']},
+        {key:'nas',sym:'US100',market:'index',symbol:'CAPITALCOM:NAS100',version:'V48_ATLAS_NAS_PB_01',path:'/api/v48/nas100/status',page:'/atlas-v48/nas100',prefix:'NAS100_M5_PBPRO_01_EMA_RR2.1_FROM',modules:['BASE','PB_PRO']}
+    ];
+    const v48Proofs = [
+        ['fvg_h4_touched','Contact FVG H4'],['ob_h4_touched','Contact OB H4'],
+        ['sweep_ssl','Sweep liquidité basse'],['sweep_bsl','Sweep liquidité haute'],
+        ['mss_close_aligned','MSS rapide en clôture (séquence post-sweep non prouvée)'],
+        ['mss_wick_aligned','MSS rapide, mèche'],['bos_close_aligned','BOS en clôture'],
+        ['fvg_retest','Retest FVG'],['ifvg_retest','Retest IFVG'],
+        ['discount','Discount'],['premium','Premium'],['strong_reaction','Réaction forte'],
+        ['prep_reclaim','Reclaim PREP'],['no_fresh_opposite','Absence de pression opposée fraîche'],
+        ['range_ny_confluence','Confluence range NY'],['pb_zone_touched','Contact zone PB+'],
+        ['pb_retest_confirmed','Confirmation après retest PB+']
+    ];
+    const v48Regimes={UP:'Haussier',DOWN:'Baissier',RANGE_CANDIDATE:'Range possible',MIXED:'Mixte',UNKNOWN:'Inconnu'};
+    const v48Modules={BASE:'BASE',PREP:'BUY PREP ICT',PB_PRO:'BUY PB+ PRO'};
+    const v48Scenarios={CONTINUATION:'Continuation',REVERSAL:'Retournement',UNKNOWN:'Non identifié'};
+    const v48Tri=v=>v===true?'Détecté':v===false?'Non détecté':'Inconnu / non transmis';
+    const v48State=new Map();
+    const v48Positive=v=>typeof v==='number'&&Number.isFinite(v)&&v>0;
+    const v48Time=v=>Number.isSafeInteger(v)&&v>0&&v<=Date.now()+120000&&v%300000===0;
+    const v48Key=e=>[e.version,e.profile,e.side,e.entry_ms].join('|');
+    function v48Project(route, report, previous) {
+        if(!report || !Array.isArray(report.trades) || report.orders!==false) throw Error('Rapport V48 invalide');
+        const seen=new Set(), active=[], closedPairs=[];
+        const oldKeys=new Set(previous?.known||[]);
+        for(const t of report.trades){
+            const e=t?.entry,x=t?.exit;
+            if(!e || e.symbol!==route.symbol||e.version!==route.version||e.tf!=='5'||
+                typeof e.profile!=='string'||!e.profile.startsWith(route.prefix)||!/^\d{13}$/.test(e.profile.slice(route.prefix.length))||
+                !['BUY','SELL'].includes(e.side)||!route.modules.includes(e.module)||(e.module!=='BASE'&&e.side!=='BUY')||
+                !v48Time(e.entry_ms)||e.entry_ms<Number(e.profile.slice(route.prefix.length))||e.event_ms!==e.entry_ms||![e.entry,e.sl,e.tp].every(v48Positive)||
+                !(e.side==='BUY'?e.sl<e.entry&&e.entry<e.tp:e.tp<e.entry&&e.entry<e.sl))continue;
+            const key=v48Key(e); if(seen.has(key))continue; seen.add(key);
+            // Si une clôture est transmise mais incohérente, ne pas annoncer un trade en cours.
+            const closed=x && x.version===e.version&&x.profile===e.profile&&x.symbol===e.symbol&&x.tf===e.tf&&x.side===e.side&&x.module===e.module&&x.entry_ms===e.entry_ms&&x.entry===e.entry&&x.sl===e.sl&&x.tp===e.tp&&v48Time(x.event_ms)&&x.event_ms>e.entry_ms&&['TP','SL'].includes(x.reason)&&Number.isFinite(x.result_r);
+            if(x&&!closed)continue;
+            const context='H4 : '+(v48Regimes[e.regime_h4]||'Inconnu')+' · H1 : '+(v48Regimes[e.regime_h1]||'Inconnu');
+            const sideRegime=e.side==='BUY'?'UP':'DOWN';
+            const align=r=>r===sideRegime?'Aligné':r==='UP'||r==='DOWN'?'Contre-tendance':'Indéterminé';
+            const details=[
+                'Module : '+v48Modules[e.module],
+                context,
+                'Alignement entrée : H4 '+align(e.regime_h4)+' · H1 '+align(e.regime_h1),
+                'Scénario : '+(v48Scenarios[e.scenario]||'Non identifié'),
+                ...v48Proofs.filter(([k])=>e.module==='PREP'?!k.startsWith('pb_'):e.module==='PB_PRO'?!['prep_reclaim','no_fresh_opposite','range_ny_confluence'].includes(k):!['prep_reclaim','pb_zone_touched','pb_retest_confirmed','no_fresh_opposite','range_ny_confluence'].includes(k)).map(([k,label])=>label+' : '+v48Tri(e.proofs?.[k])),
+                'Checklist ICT : '+(typeof t.audit_entry?.label==='string'?t.audit_entry.label:'Non vérifiable'),
+                'Un signal V48 est une observation technique, pas un ordre courtier.'
+            ];
+            const row={source_id:'v48',indicator:'V48 ATLAS Observation',short_label:'V48',symbol:route.sym,market:route.market,timeframe:'M5',profile_id:e.profile,profile_label:route.key==='gold'?'Gold H4 Guard':'NAS100 PB+ PRO',
+                trade_id:key,event_id:'v48-entry:'+key,event:'entry',direction:e.side.toLowerCase(),time:e.entry_ms,order:e.entry_ms,
+                entry:e.entry,stop:e.sl,target:e.tp,angle:route.key==='gold'?33:-33,
+                comment:v48Modules[e.module]+' · '+context+' · '+(v48Scenarios[e.scenario]||'Scénario inconnu'),
+                details,canBeep:!closed&&!!previous&&!oldKeys.has(key)&&Date.now()-e.entry_ms<=90000};
+            if(!closed)active.push(row);
+            else if(Date.now()-x.event_ms<86400000){
+                closedPairs.push([row,{...row,event:'closed',event_id:'v48-exit:'+key,time:x.event_ms,order:x.event_ms,canBeep:false,
+                    comment:(x.reason==='TP'?'Objectif atteint':'Stop touché')+' · '+x.result_r.toLocaleString('fr-FR')+'R (simulation V48)',
+                    details:(Array.isArray(t.audit_exit?.observations)?t.audit_exit.observations:[]).filter(v=>typeof v==='string').slice(0,4)}]);
+            }
+        }
+        active.sort((a,b)=>b.time-a.time);
+        return {active,rows:[...active,...closedPairs.sort((a,b)=>b[1].order-a[1].order).slice(0,20).flat()],known:[...seen],armed:report.armed===true,route};
+    }
+    function v48SonarRows(){return [...v48State.values()].flatMap(s=>s.rows||[]);}
+    function v48HasOpen(sym){return [...v48State.values()].some(s=>s.route.sym===sym&&s.active?.length);}
+    function v48Text(tag,text,cls){const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n;}
+    function v48Show(row){
+        const dialog=document.getElementById('v48-detail');
+        document.getElementById('v48-detail-title').textContent=row.symbol+' · V48 '+row.direction.toUpperCase()+' · M5';
+        const content=document.getElementById('v48-detail-body');
+        const rr=Math.abs(row.target-row.entry)/Math.abs(row.entry-row.stop);
+        const info=[row.comment,'Signal de clôture M5 : '+new Date(row.time).toLocaleString('fr-FR',{timeZone:'Europe/Paris'})+' (Paris)',
+            'Entrée '+formatDisplay(row.entry)+' · SL '+formatDisplay(row.stop)+' · TP '+formatDisplay(row.target)+' · RR '+rr.toFixed(2),
+            'Dernier état reçu : entrée sans sortie rapprochée. Aucun prix latent V48 transmis.'];
+        content.replaceChildren(...info.map(t=>v48Text('p',t)),...row.details.map(t=>v48Text('p',t,'v48-detail-line')));
+        if(!dialog.open)dialog.showModal();
+        dialog.dataset.signal=row.trade_id;
+    }
+    function v48Render(){
+        const note=document.getElementById('v48-radar-status');
+        const statuses=[];
+        for(const route of v48Routes){
+            const state=v48State.get(route.key), card=document.getElementById('card-'+route.sym);
+            if(!card)continue;
+            let wrap=card.querySelector('.v48-radar-badges');
+            if(!wrap){wrap=document.createElement('div');wrap.className='v48-radar-badges';card.querySelector('.card-top').after(wrap);}
+            wrap.replaceChildren();
+            const all=state?.active||[];
+            if(all.length){
+                card.dataset.v48=all[0].direction;
+                for(const row of all){
+                    const b=v48Text('button','V48 '+(row.direction==='buy'?'▲ ACHAT':'▼ VENTE')+' · M5 · Fiche', 'v48-radar-button '+row.direction);
+                    b.type='button'; b.onclick=()=>v48Show(row);wrap.append(b);
+                }
+            }else delete card.dataset.v48;
+            statuses.push(route.sym+' : '+(state?.error==='auth'?'connexion privée requise':state?.error?'données indisponibles':state?state.armed?all.length+' signal(s) sans sortie':'non armé'+(all.length?' · '+all.length+' sans sortie':''):'chargement…'));
+        }
+        note.textContent='V48 observation · '+statuses.join(' | ')+' · actualisation 30 s';
+        const dialog=document.getElementById('v48-detail');
+        if(dialog.open&&![...v48State.values()].some(s=>s.active?.some(r=>r.trade_id===dialog.dataset.signal)))dialog.close();
+        refreshCardFilter();
+    }
+    let v48Polling=false;
+    async function v48Refresh(){
+        if(v48Polling||document.hidden||document.getElementById('view-scanner').style.display==='none')return;
+        v48Polling=true;
+        try{
+            await Promise.all(v48Routes.map(async route=>{
+                try{
+                    const res=await fetch(route.path,{cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(8000)});
+                    if(!res.ok){v48State.set(route.key,{route,error:res.status===401?'auth':'unavailable',active:[],rows:[]});return;}
+                    const prev=v48State.get(route.key);
+                    v48State.set(route.key,v48Project(route,await res.json(),prev&&!prev.error?prev:null));
+                }catch{v48State.set(route.key,{route,error:'unavailable',active:[],rows:[]});}
+            }));
+            v48Render();updateSonar();
+        }finally{v48Polling=false;}
+    }
+
     /* SONAR · projection locale des données déjà reçues par le tableau de bord. */
     const sonarEvents = new Map(), sonarLiveEntries = new Map();
     const sonarFrame = document.getElementById('sonar-frame');
@@ -3361,7 +3501,7 @@
             sonarCacheTrades=sonarTrades(journalRows);
             sonarCacheRows=journalRows.length;
         }
-        return sonarJournalEvents(sonarCacheTrades).concat([...sonarEvents.values()]);
+        return sonarJournalEvents(sonarCacheTrades).concat([...sonarEvents.values()],v48SonarRows());
     }
     function updateSonar() {
         try {
@@ -3398,7 +3538,7 @@
         document.getElementById('tab-calendar').classList.toggle('active', view === 'calendar');
         ['scanner', 'journal', 'calendar'].forEach(v => { const b = document.getElementById('bn-' + v); if (b) b.classList.toggle('active', v === view); });
         try { localStorage.setItem('ictRadarView', view); } catch (e) {}
-        if (view === 'scanner') showSonar();
+        if (view === 'scanner') {showSonar(); v48Refresh();}
         if (view === 'journal') { drawEquityCurve(); drawWinRateGauge(); }
         if (view === 'calendar' && calendarData.length === 0) loadCalendar();
     }
@@ -3792,7 +3932,7 @@
             const sym = card.id.replace('card-', '');
             const cat = card.getAttribute('data-cat');
             let show = true;
-            if (currentFilter === 'ACTIVE') show = activePositions.has(sym);
+            if (currentFilter === 'ACTIVE') show = activePositions.has(sym) || v48HasOpen(sym);
             else if (currentFilter === 'PRIORITY') show = isPrioritySymbol(sym);
             else if (currentFilter === 'TRAD') show = cat === 'TRAD';
             else if (currentFilter === 'CRYPTO') show = cat === 'CRYPTO';
@@ -6279,6 +6419,9 @@
     updateClockAndSessions();
     // C5 : la connexion en direct s'ouvre d'abord ; son ouverture lance le chargement de l'historique.
     connectWebSocket();
+    v48Refresh();
+    setInterval(v48Refresh,30000);
+    document.addEventListener("visibilitychange",()=>{if(!document.hidden)v48Refresh();});
     // Secours : si la connexion en direct ne s'ouvre pas, l'historique est quand même chargé.
     setTimeout(() => { if (!wsHasConnectedOnce) loadSnapshotsWithBuffer(); }, 4000);
 </script>

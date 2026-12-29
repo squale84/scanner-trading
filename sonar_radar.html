@@ -83,6 +83,9 @@ h1{font-size:clamp(28px,4.2vw,46px);letter-spacing:-.043em;font-weight:740;line-
 .bubble-body p,.bubble-list{font-size:12px;line-height:1.45;margin:6px 0;overflow-wrap:anywhere}
 .bubble-list{list-style:none;padding:0}.bubble-list li{display:grid;grid-template-columns:58px 1fr;gap:8px;padding:5px 0;border-bottom:1px solid #233d49}.bubble-list time{color:#a7c7d2;font:11px var(--mono);align-self:center}
 .bubble-body .stats{margin-top:8px}.bubble-body .stats dd{overflow-wrap:anywhere}
+.echo.v48::after{content:'';position:absolute;inset:0;border:2px dashed currentColor;border-radius:50%;opacity:1}
+.echo.v48 .echo-label{font-weight:850}
+.v48-proof-list{list-style:none;padding:0;margin:6px 0}.v48-proof-list li{font-size:12px;border-top:1px solid #233d49;padding:5px 0;white-space:normal;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -264,7 +267,7 @@ function draw(){
  const dots=[],rows=[];
  all.forEach((e,i)=>{
   const p=position(e,i);
-  const dot=element('button',undefined,'echo '+(e.expired?'ephemeral':e.closed?'closed':e.kind)+(e.id===pick?' selected':'')+(p.x>53?' right':''));
+  const dot=element('button',undefined,'echo '+(e.expired?'ephemeral':e.closed?'closed':e.kind)+(e.id===pick?' selected':'')+(p.x>53?' right':'')+(e.source==='v48'?' v48':''));
   dot.type='button';dot.dataset.echo=String(e.id);dot.title=e.symbol+' · '+shortSource(e)+' · '+(e.tf||'UT ?')+' · '+profileName(e);dot.setAttribute('aria-label',dot.title+', '+statusOf(e));
   dot.setAttribute('aria-pressed',String(e.id===pick));dot.setAttribute('aria-haspopup','dialog');
   dot.style.setProperty('--c',hues[e.expired?'expired':e.closed?'closed':e.kind]);dot.style.setProperty('--fade',e.expired?.78:p.fade);dot.style.left=p.x+'%';dot.style.top=p.y+'%';
@@ -314,6 +317,7 @@ function renderBubble(){
  const dialog=id('echo-bubble');
  if(!dialog.open||!bubbleFocus)return;
  const {origin:e,terminal,status,present,context}=getBubbleData(bubbleFocus);
+  if(e.source==='v48'&&!present){dialog.close();return;}
  const signature=JSON.stringify([e.uid,status,terminal?.uid,...context.map(x=>x.uid)]);
  if(signature===bubbleSignature)return;
  const update=!!bubbleSignature;
@@ -323,7 +327,7 @@ function renderBubble(){
  const tone=terminal||!present?'closed':e.kind;
  nodes.push(element('div',fullSource(e)+(e.profileLabel?' · '+e.profileLabel:''),'eyebrow'),
   element('p',status,'bubble-status '+tone),
-  element('p','Reçu le '+eventTime.format(e.created)+' (Paris)','muted'),
+  element('p',(e.source==='v48'?'Signal clôture M5 du ':'Reçu le ')+eventTime.format(e.created)+' (Paris)','muted'),
   element('p',e.title));
  if(e.event==='entry'){
   const levels=element('dl',undefined,'stats');
@@ -333,9 +337,10 @@ function renderBubble(){
    const cell=element('div');cell.append(element('dt',label),element('dd',value||'Non transmis'));levels.append(cell);
   }
   nodes.push(levels);
-  if(e.source==='macd')nodes.push(element('p','Le détail du croisement et des filtres n’est pas transmis.','muted'));
+  if(e.source==='v48' && e.details.length){const list=element('ul',undefined,'v48-proof-list'); for(const line of e.details)list.append(element('li',line));nodes.push(element('p','Contexte et preuves transmis par V48','tagline'),list);}
+   if(e.source==='macd')nodes.push(element('p','Le détail du croisement et des filtres n’est pas transmis.','muted'));
  }
- if(terminal)nodes.push(element('p',eventTime.format(terminal.created)+' · '+terminal.title));
+ if(terminal){nodes.push(element('p',eventTime.format(terminal.created)+' · '+terminal.title));if(e.source==='v48')for(const line of terminal.details)nodes.push(element('p',line));}
  if(e.source==='ict'){
   if(context.length){
    nodes.push(element('p','Événements proches · lien avec ce setup non transmis','tagline'));
@@ -459,6 +464,7 @@ function normalizeAlert(raw){
   title:txt(raw.comment,220)||(type==='entry'?'Signal reçu. Motif non transmis.':type==='closed'?'Sortie reçue.':type==='expired'?'Signal expiré.':'Observation reçue.'),
   entry:num(raw.entry),sl:num(raw.stop),tp:num(raw.target),
   targets:[...new Set((Array.isArray(raw.targets)?raw.targets:[]).slice(0,8).map(num).filter(Boolean))],
+   details:source==='v48'?(Array.isArray(raw.details)?raw.details.slice(0,30).map(v=>txt(v,250)).filter(Boolean):[]):[],
   a:typeof raw.angle==='number'&&Number.isFinite(raw.angle)?Math.min(43,Math.max(-43,raw.angle)):0};
 }
 function acceptAlert(raw,options){
